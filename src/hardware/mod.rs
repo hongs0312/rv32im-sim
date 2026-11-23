@@ -1,10 +1,14 @@
 // src/hardware/mod.rs
 pub mod clint;
+pub mod dma;
 pub mod mmio_device;
 pub mod soc;
 pub mod syscon;
 pub mod uart;
+pub mod units;
 pub mod virtio_blk;
+
+pub mod clocked;
 
 use clint::{CLINT_BASE, CLINT_SIZE, Clint};
 use mmio_device::MmioDevice;

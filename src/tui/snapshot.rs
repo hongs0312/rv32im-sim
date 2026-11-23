@@ -1,11 +1,12 @@
+use crate::hardware::dma::DmaState;
 use crate::hardware::soc::SoC;
 use crate::hardware::soc::cpu::core::cache::CacheState;
 use crate::hardware::soc::cpu::core::csr::CsrFile;
 use crate::hardware::soc::cpu::core::register::RegisterFile;
 use crate::hardware::soc::system_bus::BusOwner;
 use crate::hardware::soc::systolic::SystolicState;
-use crate::hardware::soc::systolic::dma::{DmaPointers, DmaState};
 
+use crate::hardware::soc::systolic::processing_element::MAC_LATENCY;
 use crate::hardware::soc::systolic::{ARRAY_SIZE, INNER_DIM};
 
 use super::disassembler::disassemble;
@@ -104,7 +105,7 @@ impl From<&SoC> for Snapshot {
 
         // --- 2. Register File ---
         let registers = soc.cpu.core0.regs.clone();
-        let csr = soc.cpu.core0.csr.clone();
+        let csr = soc.cpu.core0.csr;
 
         // --- 3. Caches ---
         let i_cache_state_str = match &soc.cpu.core0.i_cache.state {
@@ -141,7 +142,8 @@ impl From<&SoC> for Snapshot {
         // --- 5. Systolic State & Progress ---
         let systolic_state_str = match &soc.systolic.state {
             SystolicState::Idle => "Idle".to_string(),
-            SystolicState::Loading => "DMA Loading".to_string(),
+            SystolicState::LoadingA => "DMA Loading A".to_string(),
+            SystolicState::LoadingB => "DMA Loading B".to_string(),
             SystolicState::Computing => "Computing".to_string(),
             SystolicState::Storing => "DMA Storing".to_string(),
             SystolicState::Done => "Done".to_string(),
@@ -150,29 +152,32 @@ impl From<&SoC> for Snapshot {
         #[rustfmt::skip]
         let progress_f32 = match soc.systolic.state {
             SystolicState::Idle => 0.0,
-            SystolicState::Loading => {
-                // 💡 Pipelined DMA 구조에 맞춰 collect(수거)된 데이터 개수로 진행도를 측정합니다.
-                let words_loaded = match soc.systolic.dma.state {
-                    DmaState::LoadingA (DmaPointers { issue_r: _, issue_c: _, collect_r, collect_c }) => collect_r * 16 + collect_c,
-                    DmaState::LoadingB (DmaPointers { issue_r: _, issue_c: _, collect_r, collect_c }) => 256 + collect_r * 16 + collect_c,
-                    DmaState::Done => 512,
-                    _ => 0,
-                };
-                (words_loaded as f32 / 512.0) * 40.0
-            }
+
+            SystolicState::LoadingA => match soc.systolic.dma.state() {
+                DmaState::Reading(t) => (t.collect_idx as f32 / t.block_count as f32) * 20.0,
+                _ => 0.0,
+            },
+
+            SystolicState::LoadingB => match soc.systolic.dma.state() {
+                DmaState::Reading(t) => {
+                    20.0 + (t.collect_idx as f32 / t.block_count as f32) * 20.0
+                }
+                _ => 20.0,
+            },
+
             SystolicState::Computing => {
-                let max_cycle = (16 * 2 + 16 - 2) as f32;
+                let max_cycle = ((ARRAY_SIZE * 2 - 2) + (INNER_DIM - 1) + MAC_LATENCY) as f32;
                 let cur_cycle = soc.systolic.cycle as f32;
                 40.0 + (cur_cycle / max_cycle) * 40.0
             }
-            SystolicState::Storing => {
-                let words_stored = match soc.systolic.dma.state {
-                    DmaState::Storing(DmaPointers { issue_r: _, issue_c: _, collect_r, collect_c }) => collect_r * 16 + collect_c,
-                    DmaState::Done => 256,
-                    _ => 0,
-                };
-                80.0 + (words_stored as f32 / 256.0) * 20.0
-            }
+
+            SystolicState::Storing => match soc.systolic.dma.state() {
+                DmaState::Writing(t) => {
+                    80.0 + (t.collect_idx as f32 / t.block_count as f32) * 20.0
+                }
+                _ => 80.0,
+            },
+
             SystolicState::Done => 100.0,
         };
 

@@ -33,7 +33,7 @@ pub fn run_tui(mut hardware: Hardware) -> io::Result<()> {
         let snapshot = Snapshot::from(&hardware.soc);
 
         // 2. 화면 그리기
-        terminal.draw(|f| render::draw(f, &snapshot, &mut view_mode))?;
+        terminal.draw(|f| render::draw(f, &snapshot, &view_mode))?;
 
         if hardware.syscon.is_halted {
             auto_run = false;

@@ -17,9 +17,11 @@ pub mod hazard_detection_unit;
 
 pub mod pipeline_stage;
 
+use crate::hardware::clocked::Clocked;
+use crate::hardware::soc::cpu::core::alu::AluState;
 use crate::hardware::soc::cpu::core::csr::CsrFile;
 use crate::hardware::soc::system_bus::SystemBus;
-use crate::hardware::soc::types::OpStatus;
+use crate::hardware::soc::types::OpStatus; // commit 호출을 위해 추가
 
 use {
     alu::Alu, cache::L1Cache, control::branch_controller::BranchController,
@@ -56,9 +58,20 @@ pub struct Trap {
 /// EX 단계의 실행 결과와 분기 판정을 묶어서 전달하는 내부 구조체
 struct ExStageOutput {
     next_reg: ExMemRegister,
+    next_alu_state: AluState,
     is_busy: bool,
     pcsrc: bool,
     branch_target: u32,
+}
+
+struct NextPipelineState {
+    if_id: IfIdRegister,
+    id_ex: IdExRegister,
+    ex_mem: ExMemRegister,
+    mem_wb: MemWbRegister,
+    alu_state: AluState,
+    stalls: PipelineStalls,
+    redirect_pc: Option<u32>,
 }
 
 /// 각 파이프라인 단계의 스톨(Stall) 및 비지(Busy) 신호 묶음
@@ -120,49 +133,100 @@ impl Core {
         }
     }
 
-    /// 1클럭 사이클 동안의 5단계 파이프라인 실행 (역순 진행: WB -> MEM -> EX -> ID -> IF)
+    /// 1클럭 사이클 실행: [평가 -> 커밋] 2단계 흐름
     pub fn pipeline_step(&mut self, mem_bus: &mut SystemBus, inject_nop: bool) {
-        let mut pending_trap: Option<(Trap, u32)> = None; // (Trap, 발생 시점의 EPC)
+        if let Some(next) = self.evaluate_cycle(mem_bus, inject_nop) {
+            self.commit_cycle(mem_bus, inject_nop, next);
+        }
+    }
 
-        // 1. WB 및 MEM 단계 실행
+    /// [Phase 1] 모든 파이프라인 스테이지 평가 및 다음 상태 계산
+    fn evaluate_cycle(
+        &mut self,
+        mem_bus: &mut SystemBus,
+        inject_nop: bool,
+    ) -> Option<NextPipelineState> {
+        let mut pending_trap: Option<(Trap, u32)> = None;
+
+        // 1. WB & MEM
         self.write_back(self.mem_wb_reg);
-        let (is_mem_busy, next_mem_wb_reg) = self.step_mem_stage(mem_bus, &mut pending_trap);
+        let (mem_busy, mem_wb) = self.step_mem_stage(mem_bus, &mut pending_trap);
 
-        // 2. 비동기 하드웨어 인터럽트 체크 (MEM 단계가 바쁘지 않을 때만 진입)
-        if !is_mem_busy && self.check_and_handle_interrupt(mem_bus, next_mem_wb_reg) {
-            return;
+        // 2. 비동기 인터럽트 선점 (발생 시 즉시 플러시 후 종료)
+        if !mem_busy && self.check_and_handle_interrupt(mem_bus, mem_wb) {
+            return None;
         }
 
-        // 3. EX 단계 실행 (ALU 연산 및 분기 조건 판정)
-        let ex_out = self.step_ex_stage(&next_mem_wb_reg, &mut pending_trap);
+        // 3. EX, ID, IF
+        let ex_out = self.step_ex_stage(&mem_wb, mem_busy, &mut pending_trap);
+        let load_use_hazard = self.check_load_use_hazard();
+        let id_ex = self.instruction_decode(self.if_id_reg);
+        let (if_busy, if_id) = self.step_if_stage(mem_bus, inject_nop, &mut pending_trap);
 
-        // 4. ID 및 IF 앞단 실행 (해저드 감지 포함)
-        let is_load_use_stall = self.check_load_use_hazard();
-        let next_id_ex_reg = self.instruction_decode(self.if_id_reg);
-        let (is_if_busy, next_if_id_reg) =
-            self.step_if_stage(mem_bus, inject_nop, &mut pending_trap);
-
-        // 5. 제어 흐름 변경(Trap, mret/sret, 분기/점프) 타겟 PC 결정
+        // 4. 제어 흐름 및 스톨 취합
         let redirect_pc = self.resolve_pc_redirect(pending_trap, &ex_out);
-
-        // 6. 파이프라인 래치 및 PC 업데이트 (플러시 또는 스톨 반영)
         let stalls = PipelineStalls {
-            if_busy: is_if_busy,
-            load_use_hazard: is_load_use_stall,
+            if_busy,
+            load_use_hazard,
             ex_busy: ex_out.is_busy,
-            mem_busy: is_mem_busy,
+            mem_busy,
         };
 
-        self.update_latches(
-            mem_bus,
+        Some(NextPipelineState {
+            if_id,
+            id_ex,
+            ex_mem: ex_out.next_reg,
+            mem_wb,
+            alu_state: ex_out.next_alu_state,
+            stalls,
             redirect_pc,
-            inject_nop,
-            &stalls,
-            next_if_id_reg,
-            next_id_ex_reg,
-            ex_out.next_reg,
-            next_mem_wb_reg,
-        );
+        })
+    }
+
+    /// [Phase 2] 클럭 엣지 반영 (래치, PC, ALU 상태 일괄 커밋)
+    fn commit_cycle(&mut self, mem_bus: &mut SystemBus, inject_nop: bool, next: NextPipelineState) {
+        let stall_mem = next.stalls.mem_busy;
+        let stall_ex = stall_mem || next.stalls.ex_busy;
+        let stall_id = stall_ex || next.stalls.load_use_hazard;
+        let stall_if = stall_id || next.stalls.if_busy;
+
+        if let Some(target_pc) = next.redirect_pc {
+            self.redirect_and_flush(target_pc, mem_bus);
+        } else {
+            self.alu.commit(next.alu_state);
+
+            if !stall_if && !inject_nop {
+                self.pc = self.pc.wrapping_add(4);
+            }
+            if !stall_id {
+                self.if_id_reg = if next.stalls.if_busy {
+                    Default::default()
+                } else {
+                    next.if_id
+                };
+            }
+            if !stall_ex {
+                self.id_ex_reg = if next.stalls.load_use_hazard {
+                    Default::default()
+                } else {
+                    next.id_ex
+                };
+            }
+        }
+
+        if !stall_mem {
+            self.ex_mem_reg = if next.stalls.ex_busy {
+                Default::default()
+            } else {
+                next.ex_mem
+            };
+        }
+
+        self.mem_wb_reg = if next.stalls.mem_busy {
+            Default::default()
+        } else {
+            next.mem_wb
+        };
     }
 
     // ========================================================================
@@ -190,10 +254,11 @@ impl Core {
     fn step_ex_stage(
         &mut self,
         next_mem_wb_reg: &MemWbRegister,
+        is_mem_busy: bool,
         pending_trap: &mut Option<(Trap, u32)>,
     ) -> ExStageOutput {
-        match self.execute(self.id_ex_reg, next_mem_wb_reg) {
-            Ok(OpStatus::Complete(ex_reg)) => {
+        match self.execute(self.id_ex_reg, next_mem_wb_reg, is_mem_busy) {
+            Ok((OpStatus::Complete(ex_reg), next_alu_state)) => {
                 let branch_taken = ex_reg.control.branch
                     && BranchController::get_branch_condition(
                         ex_reg.alu_result,
@@ -204,24 +269,26 @@ impl Core {
 
                 ExStageOutput {
                     next_reg: ex_reg,
+                    next_alu_state,
                     is_busy: false,
                     pcsrc,
                     branch_target: ex_reg.target_pc,
                 }
             }
-            Ok(OpStatus::Busy) => ExStageOutput {
+            Ok((OpStatus::Busy, next_alu_state)) => ExStageOutput {
                 next_reg: ExMemRegister::default(),
+                next_alu_state, // 연산 중인 다음 상태 유지
                 is_busy: true,
                 pcsrc: false,
                 branch_target: 0,
             },
             Err(trap) => {
-                // 앞선 MEM 단계에서 예외가 없었을 때만 EX 예외 등록
                 if pending_trap.is_none() {
                     *pending_trap = Some((trap, self.id_ex_reg.pc));
                 }
                 ExStageOutput {
                     next_reg: ExMemRegister::default(),
+                    next_alu_state: AluState::default(), // 예외 발생 시 초기화
                     is_busy: false,
                     pcsrc: false,
                     branch_target: 0,
@@ -300,62 +367,6 @@ impl Core {
         }
     }
 
-    /// 스톨 신호 및 리다이렉트 여부에 따라 파이프라인 레지스터(래치)를 일괄 갱신
-    #[allow(clippy::too_many_arguments)]
-    fn update_latches(
-        &mut self,
-        mem_bus: &mut SystemBus,
-        redirect_pc: Option<u32>,
-        inject_nop: bool,
-        stalls: &PipelineStalls,
-        next_if_id: IfIdRegister,
-        next_id_ex: IdExRegister,
-        next_ex_mem: ExMemRegister,
-        next_mem_wb: MemWbRegister,
-    ) {
-        let stall_mem = stalls.mem_busy;
-        let stall_ex = stall_mem || stalls.ex_busy;
-        let stall_id = stall_ex || stalls.load_use_hazard;
-        let stall_if = stall_id || stalls.if_busy;
-
-        if let Some(target_pc) = redirect_pc {
-            // 분기/점프/예외 발생 시 앞단(IF, ID) 플러시 및 PC 강제 이동
-            self.redirect_and_flush(target_pc, mem_bus);
-        } else {
-            if !stall_if && !inject_nop {
-                self.pc = self.pc.wrapping_add(4);
-            }
-            if !stall_id {
-                self.if_id_reg = if stalls.if_busy {
-                    IfIdRegister::default()
-                } else {
-                    next_if_id
-                };
-            }
-            if !stall_ex {
-                self.id_ex_reg = if stalls.load_use_hazard {
-                    IdExRegister::default()
-                } else {
-                    next_id_ex
-                };
-            }
-        }
-
-        if !stall_mem {
-            self.ex_mem_reg = if stalls.ex_busy {
-                ExMemRegister::default()
-            } else {
-                next_ex_mem
-            };
-        }
-
-        self.mem_wb_reg = if stalls.mem_busy {
-            MemWbRegister::default()
-        } else {
-            next_mem_wb
-        };
-    }
-
     fn check_load_use_hazard(&self) -> bool {
         HazardDetectionUnit::check_load_use(
             self.id_ex_reg.control.mem_read,
@@ -378,6 +389,7 @@ impl Core {
         self.pc = target_pc;
         self.if_id_reg = IfIdRegister::default();
         self.id_ex_reg = IdExRegister::default();
+        self.alu.commit(AluState::default()); // 플러시 시 ALU 상태도 유휴 상태로 초기화
         self.i_cache.reset();
         mem_bus.reset();
     }
@@ -402,8 +414,9 @@ impl Core {
         &mut self,
         id_ex_reg: IdExRegister,
         next_mem_wb_reg: &MemWbRegister,
-    ) -> Result<OpStatus<ExMemRegister>, Trap> {
-        execute::execute(self, id_ex_reg, next_mem_wb_reg)
+        is_mem_busy: bool,
+    ) -> Result<(OpStatus<ExMemRegister>, AluState), Trap> {
+        execute::execute(self, id_ex_reg, next_mem_wb_reg, is_mem_busy)
     }
 
     fn memory_access(

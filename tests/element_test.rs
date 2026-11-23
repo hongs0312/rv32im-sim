@@ -1,234 +1,163 @@
 #[cfg(test)]
 mod tests {
-    use rv32i_sim::hardware::soc::cpu::core::{alu::Alu, decoder::*};
-    use rv32i_sim::hardware::soc::types::OpStatus;
+    use rv32i_sim::hardware::clocked::Clocked;
+    use rv32i_sim::hardware::soc::cpu::core::{
+        alu::{Alu, AluInputs, AluOperation, AluRequest},
+        decoder::*,
+    };
+
+    /// 디코딩 -> evaluate/commit 루프를 돌려 (결과값, zero 플래그, 소요 사이클 수)를 반환
+    fn run_alu_with_cycles(
+        alu: &mut Alu,
+        a: u32,
+        b: u32,
+        alu_op: u8,
+        funct3: u8,
+        funct7: u8,
+    ) -> (u32, bool, u8) {
+        let operation =
+            AluOperation::decode(alu_op, funct3, funct7).expect("유효하지 않은 ALU 제어 신호");
+
+        let mut request = Some(AluRequest { operation, a, b });
+        let mut cycles = 0;
+
+        loop {
+            cycles += 1;
+            let (out, next_state) = alu.evaluate(&AluInputs {
+                request,
+                result_ready: true,
+                flush: false,
+            });
+            alu.commit(next_state);
+
+            // 첫 사이클에 요청이 수락되면 이후 사이클에는 None 전달
+            request = None;
+
+            if let Some(res) = out.result {
+                assert!(alu.is_idle(), "결과 수락 후 ALU는 Idle 상태여야 합니다.");
+                return (res.value, res.zero, cycles);
+            }
+            assert!(
+                cycles < 64,
+                "ALU 연산이 종료되지 않고 무한 루프에 빠졌습니다."
+            );
+        }
+    }
+
+    /// 1사이클 연산 전용 축약 헬퍼
+    fn run_alu(alu: &mut Alu, a: u32, b: u32, alu_op: u8, funct3: u8, funct7: u8) -> (u32, bool) {
+        let (val, zero, cycles) = run_alu_with_cycles(alu, a, b, alu_op, funct3, funct7);
+        assert_eq!(
+            cycles, 1,
+            "단일 사이클 연산이 1사이클 만에 완료되지 않았습니다."
+        );
+        (val, zero)
+    }
 
     #[test]
     fn alutest() {
         let mut alu = Alu::new();
 
-        // ==========================================
-        // 1. Memory / Load-Store (alu_op = 0b00)
-        // ==========================================
-        // Base Address + Offset 계산
-        assert_eq!(
-            alu.execute_with_cycles(0x1000, 4, 0b00, 0, 0),
-            OpStatus::Complete((0x1004, false))
-        ); // 0x1000 + 4 = 0x1004
+        // 1. Memory / Load-Store (alu_op = 0b000)
+        assert_eq!(run_alu(&mut alu, 0x1000, 4, 0b000, 0, 0), (0x1004, false));
 
-        // ==========================================
-        // 2. Branch Instructions (alu_op = 0b01)
-        // 최종적인 분기 여부는 Mem 단계에서 funct3 와 Zero 플래그를 기반으로 판단
-        // 따라서 ALU에서는 단순히 두 레지스터의 차이를 계산하고, Zero 플래그를 설정
-        // ==========================================
-        // BEQ (Equal)
-        assert_eq!(
-            alu.execute_with_cycles(5, 5, 0b01, 0x0, 0),
-            OpStatus::Complete((0, true))
-        ); // 5 == 5 -> 참(1)
-        assert_eq!(
-            alu.execute_with_cycles(5, 3, 0b01, 0x0, 0),
-            OpStatus::Complete((2, false))
-        ); // 5 == 3 -> 거짓(0)
+        // 2. Branch Instructions (alu_op = 0b001)
+        assert_eq!(run_alu(&mut alu, 5, 5, 0b001, 0x0, 0), (0, true)); // BEQ
+        assert_eq!(run_alu(&mut alu, 5, 3, 0b001, 0x0, 0), (2, false));
+        assert_eq!(run_alu(&mut alu, 5, 3, 0b001, 0x1, 0), (2, false)); // BNE
+        assert_eq!(run_alu(&mut alu, 5, 5, 0b001, 0x1, 0), (0, true));
+        assert_eq!(run_alu(&mut alu, 0xFFFFFFFC, 10, 0b001, 0x4, 0), (1, false)); // BLT
+        assert_eq!(run_alu(&mut alu, 10, 0xFFFFFFFC, 0b001, 0x4, 0), (0, true));
+        assert_eq!(run_alu(&mut alu, 10, 0xFFFFFFFC, 0b001, 0x5, 0), (0, true)); // BGE
+        assert_eq!(run_alu(&mut alu, 5, 5, 0b001, 0x5, 0), (0, true));
+        assert_eq!(run_alu(&mut alu, 0xFFFFFFFC, 10, 0b001, 0x5, 0), (1, false));
+        assert_eq!(run_alu(&mut alu, 10, 0xFFFFFFFC, 0b001, 0x6, 0), (1, false)); // BLTU
+        assert_eq!(run_alu(&mut alu, 0xFFFFFFFC, 10, 0b001, 0x6, 0), (0, true));
+        assert_eq!(run_alu(&mut alu, 0xFFFFFFFC, 10, 0b001, 0x7, 0), (0, true)); // BGEU
+        assert_eq!(run_alu(&mut alu, 10, 0xFFFFFFFC, 0b001, 0x7, 0), (1, false));
 
-        // BNE (Not Equal)
+        // 3. R-Type Instructions (alu_op = 0b010)
+        assert_eq!(run_alu(&mut alu, 10, 20, 0b010, 0x0, 0x00), (30, false)); // ADD
+        assert_eq!(run_alu(&mut alu, 20, 10, 0b010, 0x0, 0x20), (10, false)); // SUB
+        assert_eq!(run_alu(&mut alu, 0b101, 2, 0b010, 0x1, 0x00), (20, false)); // SLL
         assert_eq!(
-            alu.execute_with_cycles(5, 3, 0b01, 0x1, 0),
-            OpStatus::Complete((2, false))
-        ); // 5 != 3 -> 참(1)
+            run_alu(&mut alu, 0xFFFFFFFC, 10, 0b010, 0x2, 0x00),
+            (1, false)
+        ); // SLT
         assert_eq!(
-            alu.execute_with_cycles(5, 5, 0b01, 0x1, 0),
-            OpStatus::Complete((0, true))
-        ); // 5 != 5 -> 거짓(0)
+            run_alu(&mut alu, 10, 0xFFFFFFFC, 0b010, 0x2, 0x00),
+            (0, true)
+        );
+        assert_eq!(
+            run_alu(&mut alu, 10, 0xFFFFFFFC, 0b010, 0x3, 0x00),
+            (1, false)
+        ); // SLTU
+        assert_eq!(
+            run_alu(&mut alu, 0b1010, 0b1100, 0b010, 0x4, 0x00),
+            (0b0110, false)
+        ); // XOR
+        assert_eq!(run_alu(&mut alu, 0b1000, 2, 0b010, 0x5, 0x00), (2, false)); // SRL
+        assert_eq!(
+            run_alu(&mut alu, 0xFFFFFFFC, 1, 0b010, 0x5, 0x20),
+            (0xFFFFFFFE, false)
+        ); // SRA
+        assert_eq!(
+            run_alu(&mut alu, 0b1010, 0b0101, 0b010, 0x6, 0x00),
+            (0b1111, false)
+        ); // OR
+        assert_eq!(
+            run_alu(&mut alu, 0b1010, 0b1100, 0b010, 0x7, 0x00),
+            (0b1000, false)
+        ); // AND
 
-        // BLT (Less Than - Signed)
+        // 4. I-Type Instructions (alu_op = 0b011)
+        assert_eq!(run_alu(&mut alu, 10, 5, 0b011, 0x0, 0), (15, false)); // ADDI
+        assert_eq!(run_alu(&mut alu, 10, 0xFFFFFFFC, 0b011, 0x0, 0), (6, false));
+        assert_eq!(run_alu(&mut alu, 1, 3, 0b011, 0x1, 0), (8, false)); // SLLI
+        assert_eq!(run_alu(&mut alu, 0xFFFFFFFC, 10, 0b011, 0x2, 0), (1, false)); // SLTI
+        assert_eq!(run_alu(&mut alu, 0xFFFFFFFC, 10, 0b011, 0x3, 0), (0, true)); // SLTIU
         assert_eq!(
-            alu.execute_with_cycles(0xFFFFFFFC, 10, 0b01, 0x4, 0),
-            OpStatus::Complete((1, false))
-        ); // -4 < 10 -> 참(1)
+            run_alu(&mut alu, 0b1010, 0b0101, 0b011, 0x4, 0),
+            (15, false)
+        ); // XORI
+        assert_eq!(run_alu(&mut alu, 16, 2, 0b011, 0x5, 0), (4, false)); // SRLI
         assert_eq!(
-            alu.execute_with_cycles(10, 0xFFFFFFFC, 0b01, 0x4, 0),
-            OpStatus::Complete((0, true))
-        ); // 10 < -4 -> 거짓(0)
+            run_alu(&mut alu, 0xFFFFFFF0, 2, 0b011, 0x5, 0x20),
+            (0xFFFFFFFC, false)
+        ); // SRAI
+        assert_eq!(run_alu(&mut alu, 10, 5, 0b011, 0x6, 0), (15, false)); // ORI
+        assert_eq!(run_alu(&mut alu, 10, 12, 0b011, 0x7, 0), (8, false)); // ANDI
+    }
 
-        // // BGE (Greater Than or Equal - Signed)
-        assert_eq!(
-            alu.execute_with_cycles(10, 0xFFFFFFFC, 0b01, 0x5, 0),
-            OpStatus::Complete((0, true))
-        ); // 10 >= -4 -> 참(1)
-        assert_eq!(
-            alu.execute_with_cycles(5, 5, 0b01, 0x5, 0),
-            OpStatus::Complete((0, true))
-        ); // 5 >= 5 -> 참(1)
-        assert_eq!(
-            alu.execute_with_cycles(0xFFFFFFFC, 10, 0b01, 0x5, 0),
-            OpStatus::Complete((1, false))
-        ); // -4 >= 10 -> 거짓(0)
+    #[test]
+    fn alu_multicycle_test() {
+        let mut alu = Alu::new();
 
-        // BLTU (Less Than - Unsigned)
+        // MUL: 3사이클 지연시간 검증
         assert_eq!(
-            alu.execute_with_cycles(10, 0xFFFFFFFC, 0b01, 0x6, 0),
-            OpStatus::Complete((1, false))
-        ); // 10 < 0xFFFFFFFC -> 참(1)
-        assert_eq!(
-            alu.execute_with_cycles(0xFFFFFFFC, 10, 0b01, 0x6, 0),
-            OpStatus::Complete((0, true))
-        ); // 0xFFFFFFFC < 10 -> 거짓(0)
-
-        // BGEU (Greater Than or Equal - Unsigned)
-        assert_eq!(
-            alu.execute_with_cycles(0xFFFFFFFC, 10, 0b01, 0x7, 0),
-            OpStatus::Complete((0, true))
-        ); // 0xFFFFFFFC >= 10 -> 참(1)
-        assert_eq!(
-            alu.execute_with_cycles(10, 0xFFFFFFFC, 0b01, 0x7, 0),
-            OpStatus::Complete((1, false))
-        ); // 10 >= 0xFFFFFFFC -> 거짓(0)
-
-        // ==========================================
-        // 3. R-Type Instructions (alu_op = 0b10)
-        // ==========================================
-        // Test ADD
-        assert_eq!(
-            alu.execute_with_cycles(10, 20, 0b10, 0x0, 0),
-            OpStatus::Complete((30, false))
-        ); // 10 + 20 = 30
-
-        // Test SUB (funct7 30번째 비트 = 1 -> 1 << 5 = 0x20)
-        assert_eq!(
-            alu.execute_with_cycles(20, 10, 0b10, 0x0, 1 << 5),
-            OpStatus::Complete((10, false))
+            run_alu_with_cycles(&mut alu, 6, 7, 0b010, 0x0, 0x01),
+            (42, false, 3)
         );
 
-        // Test SLL (Shift Left Logical)
+        // DIV: 20사이클 지연시간 및 0 나눗셈 스펙 검증
         assert_eq!(
-            alu.execute_with_cycles(0b101, 2, 0b10, 0x1, 0),
-            OpStatus::Complete((20, false))
-        ); // 5 << 2 = 20
-
-        // Test SLT (Set Less Than - Signed)
+            run_alu_with_cycles(&mut alu, 100, 7, 0b010, 0x4, 0x01),
+            (14, false, 20)
+        );
         assert_eq!(
-            alu.execute_with_cycles(0xFFFFFFFC, 10, 0b10, 0x2, 0),
-            OpStatus::Complete((1, false))
-        ); // -4 < 10 -> 1
-        assert_eq!(
-            alu.execute_with_cycles(10, 0xFFFFFFFC, 0b10, 0x2, 0),
-            OpStatus::Complete((0, true))
-        ); // 10 < -4 -> 0
-
-        // Test SLTU (Set Less Than - Unsigned)
-        assert_eq!(
-            alu.execute_with_cycles(10, 0xFFFFFFFC, 0b10, 0x3, 0),
-            OpStatus::Complete((1, false))
-        ); // 10 < 0xFFFFFFFC -> 1
-
-        // Test XOR
-        assert_eq!(
-            alu.execute_with_cycles(0b1010, 0b1100, 0b10, 0x4, 0),
-            OpStatus::Complete((0b0110, false))
-        ); // 10 ^ 12 = 6
-
-        // Test SRL (Shift Right Logical)
-        assert_eq!(
-            alu.execute_with_cycles(0b1000, 2, 0b10, 0x5, 0),
-            OpStatus::Complete((2, false))
-        ); // 8 >> 2 = 2
-
-        // Test SRA (Shift Right Arithmetic) // 현재 문제
-        assert_eq!(
-            alu.execute_with_cycles(0xFFFFFFFC, 1, 0b10, 0x5, 1 << 5),
-            OpStatus::Complete((0xFFFFFFFE, false))
-        ); // -4 >> 1 = -1
-
-        // Test OR
-        assert_eq!(
-            alu.execute_with_cycles(0b1010, 0b0101, 0b10, 0x6, 0),
-            OpStatus::Complete((0b1111, false))
-        ); // 10 | 5 = 15
-
-        // Test AND
-        assert_eq!(
-            alu.execute_with_cycles(0b1010, 0b1100, 0b10, 0x7, 0),
-            OpStatus::Complete((0b1000, false))
-        ); // 10 & 12 = 8
-
-        // ==========================================
-        // 4. I-Type Instructions (alu_op = 0b11)
-        // ==========================================
-        // Test ADDI (양수 즉시값)
-        assert_eq!(
-            alu.execute_with_cycles(10, 5, 0b11, 0x0, 0),
-            OpStatus::Complete((15, false))
-        ); // 10 + 5 = 15
-
-        // Test ADDI (음수 즉시값: -4 / 0xFFFFFFFC)
-        assert_eq!(
-            alu.execute_with_cycles(10, 0xFFFFFFFC, 0b11, 0x0, 0),
-            OpStatus::Complete((6, false))
-        ); // 10 + (-4) = 6
-
-        // Test SLLI
-        assert_eq!(
-            alu.execute_with_cycles(1, 3, 0b11, 0x1, 0),
-            OpStatus::Complete((8, false))
-        ); // 1 << 3 = 8
-
-        // Test SLTI (Signed)
-        assert_eq!(
-            alu.execute_with_cycles(0xFFFFFFFC, 10, 0b11, 0x2, 0),
-            OpStatus::Complete((1, false))
-        ); // -4 < 10 -> 1
-
-        // Test SLTIU (Unsigned)
-        assert_eq!(
-            alu.execute_with_cycles(0xFFFFFFFC, 10, 0b11, 0x3, 0),
-            OpStatus::Complete((0, true))
-        ); // 0xFFFFFFFC < 10 -> 0
-
-        // Test XORI
-        assert_eq!(
-            alu.execute_with_cycles(0b1010, 0b0101, 0b11, 0x4, 0),
-            OpStatus::Complete((15, false))
-        ); // 10 ^ 5 = 15
-
-        // Test SRLI
-        assert_eq!(
-            alu.execute_with_cycles(16, 2, 0b11, 0x5, 0),
-            OpStatus::Complete((4, false))
-        ); // 16 >> 2 = 4
-
-        // Test SRAI
-        assert_eq!(
-            alu.execute_with_cycles(0xFFFFFFF0, 2, 0b11, 0x5, 1 << 5),
-            OpStatus::Complete((0xFFFFFFFC, false))
-        ); // -16 >> 2 = -4
-
-        // Test ORI
-        assert_eq!(
-            alu.execute_with_cycles(10, 5, 0b11, 0x6, 0),
-            OpStatus::Complete((15, false))
-        ); // 10 | 5 = 15
-
-        // Test ANDI
-        assert_eq!(
-            alu.execute_with_cycles(10, 12, 0b11, 0x7, 0),
-            OpStatus::Complete((8, false))
-        ); // 10 & 12 = 8
-
-        println!("All ALU tests passed successfully!");
+            run_alu_with_cycles(&mut alu, 100, 0, 0b010, 0x4, 0x01),
+            (u32::MAX, false, 20)
+        );
     }
 
     #[test]
     fn imm_gen_test() {
-        // Test I-Type
         let inst_i = 0b000000000001_00000_000_00000_0010011; // ADDI x0, x0, 1
         assert_eq!(Decoder::imm_gen(inst_i), 1);
 
-        // Test S-Type
         let inst_s = 0b0000000_00001_00000_010_00000_0100011; // SW x1, 0(x0)
         assert_eq!(Decoder::imm_gen(inst_s), 0);
 
-        // Test B-Type
         let inst_b = 0b0000000_00001_00000_000_00000_1100011; // BEQ x0, x1, 0
         assert_eq!(Decoder::imm_gen(inst_b), 0);
     }
@@ -237,14 +166,10 @@ mod tests {
     fn register_file_test() {
         let mut regs = rv32i_sim::hardware::soc::cpu::core::register::RegisterFile::new();
 
-        // Test writing to a register
         regs.write(1, 42, true);
         assert_eq!(regs.read(1), 42);
 
-        // Test reading from x0 (should always be 0)
         assert_eq!(regs.read(0), 0);
-
-        // Test that writing to x0 does not change its value
         regs.write(0, 100, true);
         assert_eq!(regs.read(0), 0);
     }

@@ -117,7 +117,7 @@ impl VirtioBlk {
         // 💡 주의: 여기서 self.pending_notify = false; 를 미리 하지 않습니다!
 
         let queue_base = self.queue_base_paddr();
-        let qn = self.queue_num as u32;
+        let qn = self.queue_num;
 
         let read32 = |d: &Dram, paddr: u32| -> u32 { d.load32(paddr.saturating_sub(0x8000_0000)) };
         let read16 = |d: &Dram, paddr: u32| -> u16 {

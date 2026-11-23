@@ -16,12 +16,12 @@ impl MmioDevice for SystolicArray {
 
     fn write(&mut self, offset: u32, value: u32) -> Result<(), String> {
         match offset {
-            0x04 => self.dma.addr_a = value,
-            0x08 => self.dma.addr_b = value,
+            0x04 => self.addr_a = value,
+            0x08 => self.addr_b = value,
             0x0C => self.addr_c = value,
             0x10 => {
                 if value == 1 {
-                    self.start(self.dma.addr_a, self.dma.addr_b, self.addr_c);
+                    self.start(self.addr_a, self.addr_b, self.addr_c);
                 }
             }
             _ => {

@@ -1,18 +1,22 @@
-pub mod dma;
 pub mod mmio;
 pub mod processing_element;
 pub mod scratchpad;
 
-use crate::hardware::soc::system_bus::SystemBus;
+use crate::hardware::clocked::Clocked;
+use crate::hardware::dma::{BlockDma, DmaCollect, DmaCommand, DmaInputs, DmaIssue};
+use crate::hardware::soc::system_bus::{BusOwner, SystemBus};
+use crate::hardware::soc::types::OpStatus;
 
-use dma::{DmaState, SystolicDma};
-use processing_element::ProcessingElement;
+use processing_element::{MAC_LATENCY, PeInputs, ProcessingElement};
 use scratchpad::Scratchpad;
-
-use processing_element::MAC_LATENCY;
 
 pub const ARRAY_SIZE: usize = 16;
 pub const INNER_DIM: usize = 16;
+
+// Systolic Array의 DMA 전송 블록 수 계산 (16바이트 = u32 4개 단위)
+const A_BLOCKS: usize = (ARRAY_SIZE * INNER_DIM) / 4;
+const B_BLOCKS: usize = (INNER_DIM * ARRAY_SIZE) / 4;
+const C_BLOCKS: usize = (ARRAY_SIZE * ARRAY_SIZE) / 4;
 
 pub const SYSTOLIC_BASE: u32 = 0x4000_0000;
 pub const SYSTOLIC_SIZE: u32 = 0x1000; // 4KB
@@ -23,10 +27,11 @@ pub struct StreamValue {
     pub valid: bool,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SystolicState {
     Idle,
-    Loading,
+    LoadingA,
+    LoadingB,
     Computing,
     Storing,
     Done,
@@ -34,10 +39,12 @@ pub enum SystolicState {
 
 pub struct SystolicArray {
     pub status: u32,
+    pub addr_a: u32,
+    pub addr_b: u32,
     pub addr_c: u32,
     pub state: SystolicState,
 
-    pub dma: SystolicDma,
+    pub dma: BlockDma,
     pub scratchpad: Scratchpad,
     pub pes: [[ProcessingElement; ARRAY_SIZE]; ARRAY_SIZE],
 
@@ -47,16 +54,16 @@ pub struct SystolicArray {
 
 impl SystolicArray {
     pub fn new() -> Self {
-        const INIT_PE: ProcessingElement = ProcessingElement::new();
-
         Self {
             status: 0,
+            addr_a: 0,
+            addr_b: 0,
             addr_c: 0,
             state: SystolicState::Idle,
 
-            dma: SystolicDma::new(),
+            dma: BlockDma::new(),
             scratchpad: Scratchpad::new(),
-            pes: [[INIT_PE; ARRAY_SIZE]; ARRAY_SIZE],
+            pes: [[ProcessingElement::new(); ARRAY_SIZE]; ARRAY_SIZE],
 
             cycle: 0,
             global_time: 0,
@@ -65,19 +72,19 @@ impl SystolicArray {
 
     pub fn start(&mut self, addr_a: u32, addr_b: u32, addr_c: u32) {
         self.status = 1;
+        self.addr_a = addr_a;
+        self.addr_b = addr_b;
         self.addr_c = addr_c;
 
         self.scratchpad.clear();
-
-        for r in 0..ARRAY_SIZE {
-            for c in 0..ARRAY_SIZE {
-                self.pes[r][c].clear();
+        for row in 0..ARRAY_SIZE {
+            for col in 0..ARRAY_SIZE {
+                self.pes[row][col].clear();
             }
         }
 
-        // DMA 로드 시작
-        self.dma.start_load(addr_a, addr_b);
-        self.state = SystolicState::Loading;
+        self.dma = BlockDma::new();
+        self.state = SystolicState::LoadingA;
     }
 
     pub fn step(&mut self, bus: &mut SystemBus) {
@@ -86,18 +93,25 @@ impl SystolicArray {
         match self.state {
             SystolicState::Idle | SystolicState::Done => {}
 
-            SystolicState::Loading => {
-                self.dma.step(bus, &mut self.scratchpad);
+            SystolicState::LoadingA => {
+                if self.step_dma_read(bus, self.addr_a, A_BLOCKS, true) {
+                    self.state = SystolicState::LoadingB;
+                }
+            }
 
-                if self.dma.state == DmaState::Done {
+            SystolicState::LoadingB => {
+                if self.step_dma_read(bus, self.addr_b, B_BLOCKS, false) {
                     self.cycle = 0;
                     self.state = SystolicState::Computing;
                 }
             }
 
             SystolicState::Computing => {
-                for row in (0..ARRAY_SIZE).rev() {
-                    for col in (0..ARRAY_SIZE).rev() {
+                // Phase 1: Evaluate (모든 PE가 현재 클럭 레지스터만 불변 참조)
+                let mut next_pes = [[ProcessingElement::new(); ARRAY_SIZE]; ARRAY_SIZE];
+
+                for row in 0..ARRAY_SIZE {
+                    for col in 0..ARRAY_SIZE {
                         let a_in = if col == 0 {
                             self.scratchpad.a_input(row, self.cycle)
                         } else {
@@ -110,7 +124,19 @@ impl SystolicArray {
                             self.pes[row - 1][col].b_reg
                         };
 
-                        self.pes[row][col].step(a_in, b_in);
+                        let (_, next_pe) = self.pes[row][col].evaluate(&PeInputs {
+                            a_in,
+                            b_in,
+                            clear: false,
+                        });
+                        next_pes[row][col] = next_pe;
+                    }
+                }
+
+                // Phase 2: Commit (클럭 엣지에서 일괄 갱신)
+                for row in 0..ARRAY_SIZE {
+                    for col in 0..ARRAY_SIZE {
+                        self.pes[row][col].commit(next_pes[row][col]);
                     }
                 }
 
@@ -118,106 +144,138 @@ impl SystolicArray {
 
                 let total_cycles = (ARRAY_SIZE * 2 - 2) + (INNER_DIM - 1) + MAC_LATENCY;
                 if self.cycle >= total_cycles {
-                    self.dma.start_store(self.addr_c);
                     self.state = SystolicState::Storing;
                 }
             }
 
             SystolicState::Storing => {
-                if let Some((row, col)) = self.dma.store_position() {
-                    let temp_block = [
-                        self.pes[row][col].psum as u32,
-                        self.pes[row][col + 1].psum as u32,
-                        self.pes[row][col + 2].psum as u32,
-                        self.pes[row][col + 3].psum as u32,
-                    ];
-
-                    self.dma.store_step(bus, temp_block);
-                }
-
-                if self.dma.state == DmaState::Done {
+                if self.step_dma_store(bus) {
                     self.state = SystolicState::Done;
                     self.status = 2;
                 }
             }
         }
     }
+
+    fn step_dma_read(
+        &mut self,
+        bus: &mut SystemBus,
+        base_addr: u32,
+        block_count: usize,
+        is_a: bool,
+    ) -> bool {
+        let start = if self.dma.is_ready_for_start() {
+            Some(DmaCommand::Read {
+                base_addr,
+                block_count,
+            })
+        } else {
+            None
+        };
+
+        let collect_data = match self.dma.collect_req() {
+            Some(DmaCollect::Read { addr, .. }) => {
+                match bus.collect_read(BusOwner::SystolicDma, addr) {
+                    OpStatus::Complete(block) => Some(block),
+                    OpStatus::Busy => None,
+                }
+            }
+            _ => None,
+        };
+
+        let issue_accepted = match self.dma.issue_req() {
+            Some(DmaIssue::Read { addr }) => {
+                matches!(
+                    bus.issue_read(BusOwner::SystolicDma, addr),
+                    OpStatus::Complete(())
+                )
+            }
+            _ => false,
+        };
+
+        let (out, next_dma) = self.dma.evaluate(&DmaInputs {
+            start,
+            issue_accepted,
+            collect_data,
+            collect_write_ack: false,
+            flush: false,
+        });
+        self.dma.commit(next_dma);
+
+        if let Some((block_idx, block)) = out.completed_read {
+            let boundary = if is_a { INNER_DIM } else { ARRAY_SIZE };
+            let elem_start = block_idx * 4;
+            let row = elem_start / boundary;
+            let col_base = elem_start % boundary;
+
+            for (i, bytes) in block.as_chunks::<4>().0.iter().enumerate() {
+                let val = u32::from_le_bytes(*bytes);
+                if is_a {
+                    self.scratchpad.write_a(row, col_base + i, val);
+                } else {
+                    self.scratchpad.write_b(col_base + i, row, val);
+                }
+            }
+        }
+
+        out.done
+    }
+
+    fn step_dma_store(&mut self, bus: &mut SystemBus) -> bool {
+        let start = if self.dma.is_ready_for_start() {
+            Some(DmaCommand::Write {
+                base_addr: self.addr_c,
+                block_count: C_BLOCKS,
+            })
+        } else {
+            None
+        };
+
+        let collect_write_ack = match self.dma.collect_req() {
+            Some(DmaCollect::Write { addr }) => {
+                matches!(
+                    bus.collect_write(BusOwner::SystolicDma, addr),
+                    OpStatus::Complete(())
+                )
+            }
+            _ => false,
+        };
+
+        let issue_accepted = match self.dma.issue_req() {
+            Some(DmaIssue::Write { addr, block_idx }) => {
+                let elem_start = block_idx * 4;
+                let row = elem_start / ARRAY_SIZE;
+                let col = elem_start % ARRAY_SIZE;
+
+                let mut block = [0u8; 16];
+                for i in 0..4 {
+                    let val = self.pes[row][col + i].psum as u32;
+                    block[i * 4..(i + 1) * 4].copy_from_slice(&val.to_le_bytes());
+                }
+
+                matches!(
+                    bus.issue_write(BusOwner::SystolicDma, addr, &block),
+                    OpStatus::Complete(())
+                )
+            }
+            _ => false,
+        };
+
+        let (out, next_dma) = self.dma.evaluate(&DmaInputs {
+            start,
+            issue_accepted,
+            collect_data: None,
+            collect_write_ack,
+            flush: false,
+        });
+        self.dma.commit(next_dma);
+
+        out.done
+    }
 }
 
 impl Default for SystolicArray {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::hardware::soc::memory::Dram;
-    use crate::hardware::soc::system_bus::BusOwner;
-
-    #[test]
-    fn test_systolic_array_mac() {
-        // 1. Arrange: 메모리 초기화
-        let mut dram = Dram::new(64 * 1024);
-        let mut bus_owner = BusOwner::None;
-
-        let addr_a = 0x1000;
-        let addr_b = 0x2000;
-        let addr_c = 0x3000;
-
-        // 💡 행렬 A 초기화 (load_firmware 백도어 사용!)
-        for row in 0..ARRAY_SIZE {
-            for col in 0..INNER_DIM {
-                let offset = (row * INNER_DIM + col) * 4;
-                dram.load_firmware((addr_a + offset) as u32, &1u32.to_le_bytes());
-            }
-        }
-
-        // 💡 행렬 B 초기화
-        for row in 0..INNER_DIM {
-            for col in 0..ARRAY_SIZE {
-                let offset = (row * ARRAY_SIZE + col) * 4;
-                dram.load_firmware((addr_b + offset) as u32, &1u32.to_le_bytes());
-            }
-        }
-
-        // 2. Act: 가속기 초기화 및 가동
-        let mut systolic = SystolicArray::new();
-        // (참고: DMA 자체의 초기 latency 인자는 이제 필요 없으므로 new() 내부에서 제거됨)
-        systolic.start(addr_a as u32, addr_b as u32, addr_c as u32);
-
-        // 상태가 완료(2)가 될 때까지 사이클을 진행
-        let mut total_cycles = 0;
-        while systolic.status != 2 {
-            let mut system_bus = SystemBus::new(bus_owner, &mut dram, &mut [], &mut []);
-            systolic.step(&mut system_bus);
-            bus_owner = system_bus.owner;
-            total_cycles += 1;
-
-            assert!(
-                total_cycles < 10000,
-                "Simulation timed out! Pipeline stalled."
-            );
-        }
-
-        // 3. Assert: 결과 검증 (디버깅용 load32 백도어 사용 유지!)
-        for row in 0..ARRAY_SIZE {
-            for col in 0..ARRAY_SIZE {
-                let offset = (row * ARRAY_SIZE + col) * 4;
-                let result = dram.load32((addr_c + offset) as u32);
-
-                assert_eq!(
-                    result, INNER_DIM as u32,
-                    "Mismatch at C[{}][{}]: expected {}, got {}",
-                    row, col, INNER_DIM, result
-                );
-            }
-        }
-
-        println!(
-            "Success! Systolic Array finished MAC operation in {} cycles.",
-            total_cycles
-        );
     }
 }

@@ -23,24 +23,24 @@ impl Uart {
             return; // 이미 읽은 글자가 있으면 무시
         }
 
-        if let Ok(true) = poll(Duration::from_secs(0)) {
-            if let Ok(Event::Key(key_event)) = read_event() {
-                // 💡 키를 누를 때(Press)만 처리하여 중복 입력 방지
-                if key_event.kind == KeyEventKind::Press {
-                    if key_event.code == KeyCode::Char('c')
-                        && key_event.modifiers.contains(KeyModifiers::CONTROL)
-                    {
-                        let _ = disable_raw_mode(); // 터미널을 정상으로 되돌림
-                        println!("\r\n[Emulator] Terminated by Ctrl+C");
-                        std::process::exit(0); // 프로세스 완전 종료
-                    }
+        if let Ok(true) = poll(Duration::from_secs(0))
+            && let Ok(Event::Key(key_event)) = read_event()
+        {
+            // 💡 키를 누를 때(Press)만 처리하여 중복 입력 방지
+            if key_event.kind == KeyEventKind::Press {
+                if key_event.code == KeyCode::Char('c')
+                    && key_event.modifiers.contains(KeyModifiers::CONTROL)
+                {
+                    let _ = disable_raw_mode(); // 터미널을 정상으로 되돌림
+                    println!("\r\n[Emulator] Terminated by Ctrl+C");
+                    std::process::exit(0); // 프로세스 완전 종료
+                }
 
-                    match key_event.code {
-                        KeyCode::Char(c) => self.rx_buffer = Some(c as u8),
-                        // 💡 \n을 \r로 변경 (Bare-metal 쉘 표준)
-                        KeyCode::Enter => self.rx_buffer = Some(b'\r'),
-                        _ => {}
-                    }
+                match key_event.code {
+                    KeyCode::Char(c) => self.rx_buffer = Some(c as u8),
+                    // 💡 \n을 \r로 변경 (Bare-metal 쉘 표준)
+                    KeyCode::Enter => self.rx_buffer = Some(b'\r'),
+                    _ => {}
                 }
             }
         }
