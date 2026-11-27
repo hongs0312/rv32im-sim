@@ -1,10 +1,9 @@
 #[cfg(test)]
 mod tests {
     use rv32i_sim::hardware::clocked::Clocked;
-    use rv32i_sim::hardware::soc::cpu::core::{
-        alu::{Alu, AluInputs, AluOperation, AluRequest},
-        decoder::*,
-    };
+    use rv32i_sim::hardware::soc::cpu::core::alu::types::{AluInputs, AluOperation, AluRequest};
+    use rv32i_sim::hardware::soc::cpu::core::alu::Alu;
+    use rv32i_sim::hardware::soc::cpu::core::decoder::Decoder;
 
     /// 디코딩 -> evaluate/commit 루프를 돌려 (결과값, zero 플래그, 소요 사이클 수)를 반환
     fn run_alu_with_cycles(

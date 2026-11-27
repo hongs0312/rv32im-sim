@@ -1,5 +1,6 @@
 use crate::hardware::clocked::Clocked;
-use crate::hardware::soc::cpu::core::alu::{AluInputs, AluOperation, AluRequest, AluState};
+use crate::hardware::soc::cpu::core::alu::types::{AluInputs, AluOperation, AluRequest};
+use crate::hardware::soc::cpu::core::alu::AluState;
 use crate::hardware::soc::cpu::core::control::ControlSignals;
 use crate::hardware::soc::cpu::core::forwarding_unit::{ForwardA, ForwardB, ForwardingUnit};
 use crate::hardware::soc::cpu::core::{Core, PrivilegeMode, Trap};
@@ -66,7 +67,15 @@ pub fn execute(
     let raw_val = match (request, alu_output.result) {
         (Some(_), None) => return Ok((OpStatus::Busy, next_alu_state)),
         (Some(_), Some(res)) => res.value, // 연산 완료
-        (None, _) => 0,                    // CSR, ECALL, MRET 등 비-ALU 명령어
+        (None, _) => {
+            if !control.is_csr && !control.is_ecall && !control.is_mret && !control.is_sret && !control.is_fence && !control.is_fence_i {
+                panic!(
+                    "ALU 디코딩 누락! PC=0x{:08X}, opcode=0x{:02X}, alu_op=0b{:03b}, funct3=0x{:X}, funct7=0x{:X}",
+                    pc, control.opcode, control.alu_op, control.funct3, control.funct7
+                );
+            }
+            0
+        },                    // CSR, ECALL, MRET 등 비-ALU 명령어
     };
 
     // let raw_val = raw_alu_res.value; // AluResult 내부 필드명에 맞게 조정

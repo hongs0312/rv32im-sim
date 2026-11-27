@@ -21,11 +21,12 @@ fn pipeline_step_is_driven_by_soc_clock() {
 #[test]
 fn store_and_load_use_soc_dram_through_the_bus() {
     let program = [
-        0x10000093, // addi x1, x0, 0x100
+        0x800004b7, // lui  x9, 0x80000      (x9 = 0x8000_0000)
+        0x10048093, // addi x1, x9, 0x100    (x1 = 0x8000_0100)
         0x02a00113, // addi x2, x0, 42
-        0x0020a023, // sw x2, 0(x1)
-        0x50000093, // addi x1, x0, 0x500 (same cache index, new tag)
-        0x0000a183, // lw x3, 0(x1), evicts the dirty 0x100 line
+        0x0020a023, // sw   x2, 0(x1)
+        0x50048093, // addi x1, x9, 0x500    (same cache index, new tag)
+        0x0000a183, // lw   x3, 0(x1), evicts the dirty 0x8000_0100 line
     ];
     let mut hw = load_program(&program);
 

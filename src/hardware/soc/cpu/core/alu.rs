@@ -6,6 +6,7 @@
     - Branch 명령어의 경우, ALU는 비교 연산을 수행하여 조건 분기 여부를 결정합니다.
 */
 pub mod decode;
+pub mod types;
 
 use crate::hardware::clocked::Clocked;
 use crate::hardware::units::divider::DividerUnit;
@@ -16,95 +17,8 @@ use crate::hardware::units::types::{
     DivOp, IntOp, MulOp, ShiftOp, UnitInputs, UnitOutputs, UnitRequest, UnitState,
 };
 
-pub type AluRequest = UnitRequest<AluOperation>;
-pub type AluInputs = UnitInputs<AluOperation>;
-pub type AluOutputs = UnitOutputs<AluResult>;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AluResult {
-    pub value: u32,
-    pub zero: bool,
-}
-
-impl AluResult {
-    pub const fn new(value: u32) -> Self {
-        Self {
-            value,
-            zero: value == 0,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum UnitKind {
-    Integer,
-    Multiply,
-    Divide,
-    Shift,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AluOperation {
-    Int(IntOp),
-    Shift(ShiftOp),
-    Mul(MulOp),
-    Div(DivOp),
-}
-
-impl AluOperation {
-    const fn unit(self) -> UnitKind {
-        match self {
-            Self::Int(_) => UnitKind::Integer,
-            Self::Shift(_) => UnitKind::Shift,
-            Self::Mul(_) => UnitKind::Multiply,
-            Self::Div(_) => UnitKind::Divide,
-        }
-    }
-
-    const fn as_int(self) -> Option<IntOp> {
-        match self {
-            Self::Int(op) => Some(op),
-            _ => None,
-        }
-    }
-    const fn as_mul(self) -> Option<MulOp> {
-        match self {
-            Self::Mul(op) => Some(op),
-            _ => None,
-        }
-    }
-    const fn as_div(self) -> Option<DivOp> {
-        match self {
-            Self::Div(op) => Some(op),
-            _ => None,
-        }
-    }
-    const fn as_shift(self) -> Option<ShiftOp> {
-        match self {
-            Self::Shift(op) => Some(op),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AluConfig {
-    pub integer_cycles: u8,
-    pub multiply_cycles: u8,
-    pub divide_cycles: u8,
-    pub shift_cycles: u8,
-}
-
-impl Default for AluConfig {
-    fn default() -> Self {
-        Self {
-            integer_cycles: 1,
-            multiply_cycles: 3,
-            divide_cycles: 20,
-            shift_cycles: 1,
-        }
-    }
-}
+use self::types::{AluInputs, AluOutputs};
+use self::types::{AluOperation, AluRequest, AluResult, AluConfig, UnitKind};
 
 pub struct Alu {
     integer: IntegerUnit,

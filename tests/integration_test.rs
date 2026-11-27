@@ -5,12 +5,13 @@ use common::{load_program, run_cycles};
 #[test]
 fn pipeline_handles_forwarding_load_use_and_branch_flush() {
     let program = [
+        0x800004b7, // lui  x9, 0x80000      (x9 = 0x8000_0000)
         0x00a00093, // addi x1, x0, 10
         0x01400113, // addi x2, x0, 20
         0x002081b3, // add  x3, x1, x2
         0x40118233, // sub  x4, x3, x1
-        0x00402023, // sw   x4, 0(x0)
-        0x00002283, // lw   x5, 0(x0)
+        0x1044a023, // sw   x4, 0x100(x9)    (0x8000_0100)
+        0x1004a283, // lw   x5, 0x100(x9)    (0x8000_0100)
         0x00128333, // add  x6, x5, x1
         0x00108663, // beq  x1, x1, 12
         0x3e700393, // flushed: addi x7, x0, 999
