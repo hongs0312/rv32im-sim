@@ -24,6 +24,10 @@ pub struct L1Cache {
     pub lines: [CacheLine; CACHE_LINE_COUNT],
     pub state: CacheState,
     pub miss_addr: u32, // Miss 발생 시, 요청 주소를 기억
+
+    // 통계수집을 위한 히트/미스 카운터
+    pub hits: u64,
+    pub misses: u64,
 }
 
 impl L1Cache {
@@ -32,6 +36,9 @@ impl L1Cache {
             lines: [CacheLine::new(); CACHE_LINE_COUNT],
             state: CacheState::Idle,
             miss_addr: 0,
+
+            hits: 0,
+            misses: 0,
         }
     }
 
@@ -102,8 +109,14 @@ impl L1Cache {
             let line = &self.lines[index];
 
             if line.valid && line.tag == tag {
+                // Cache Hit
+                self.hits += 1;
+
                 return OpStatus::Complete(line.read32(offset));
             }
+
+            // Cache Miss
+            self.misses += 1;
 
             self.miss_addr = addr;
             if line.valid && line.dirty {
@@ -147,10 +160,16 @@ impl L1Cache {
             let line = &self.lines[index];
 
             if line.valid && line.tag == tag {
+                // Cache Hit
+                self.hits += 1;
+
                 let line_mut = &mut self.lines[index];
                 Self::write_to_line(line_mut, offset, value, funct3);
                 return OpStatus::Complete(0);
             }
+
+            // Cache Miss
+            self.misses += 1;
 
             self.miss_addr = addr;
             if line.valid && line.dirty {

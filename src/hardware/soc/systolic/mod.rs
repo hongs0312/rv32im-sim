@@ -272,6 +272,17 @@ impl SystolicArray {
 
         out.done
     }
+
+    pub fn active_pe_count(&self) -> u64 {
+        if self.state != SystolicState::Computing {
+            return 0;
+        }
+        self.pes
+            .iter()
+            .flatten()
+            .filter(|pe| pe.is_active)
+            .count() as u64
+    }
 }
 
 impl Default for SystolicArray {

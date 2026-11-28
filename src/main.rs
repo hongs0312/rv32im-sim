@@ -1,9 +1,8 @@
 use clap::Parser;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rv32i_sim::RAM_SIZE;
 use rv32i_sim::{loader, logger, runner};
-
 use rv32i_sim::hardware::Hardware;
 
 #[derive(Parser, Debug)]
@@ -13,10 +12,10 @@ struct Args {
     source: String,
 
     #[arg(long, default_value = "files/mini_sbi.s")]
-    sbi_source: String, // SBI 어셈블리 소스 경로 추가
+    sbi_source: String,
 
     #[arg(long, default_value = "files/baremetal.bin")]
-    bin_source: String, // 바이너리 소스 여부 플래그 추가
+    bin_source: String,
 
     #[arg(short, long, default_value_t = false)]
     pipeline: bool,
@@ -24,8 +23,9 @@ struct Args {
     #[arg(short, long, default_value_t = false)]
     verbose: bool,
 
-    #[arg(short, long, default_value_t = 100000)]
-    max_steps: usize,
+    /// 최대 실행 사이클 (0이면 무제한)
+    #[arg(short, long, default_value_t = 100_000)]
+    max_steps: u64,
 
     #[arg(short, long, default_value_t = 0)]
     cycles: u64,
@@ -38,6 +38,10 @@ struct Args {
 
     #[arg(short, long, default_value_t = false)]
     os_mode: bool,
+
+    /// ROI 성능 지표를 저장할 CSV 파일 경로
+    #[arg(long)]
+    csv: Option<PathBuf>,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -97,21 +101,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 3. Runner 실행 분기
     if args.os_mode {
-        // OS 모드 전용 러너 실행
-        runner::os_simulation(hardware, args.verbose, args.max_steps);
+        runner::os_simulation(hardware, args.verbose, args.max_steps as usize);
+    } else if args.tui {
+        logger::IS_TUI_MODE.store(true, std::sync::atomic::Ordering::Relaxed);
+        println!("[3/3] TUI 시뮬레이터 시작\n");
+        rv32i_sim::tui::app::run_tui(hardware)?;
+    } else if args.pipeline {
+        runner::pipeline_simulation(hardware, args.verbose, args.max_steps, args.csv.as_deref());
     } else {
-        if args.tui {
-            // 💡 여기서 전역 TUI 플래그를 켜줍니다!
-            logger::IS_TUI_MODE.store(true, std::sync::atomic::Ordering::Relaxed);
-
-            println!("[3/3] TUI 시뮬레이터 시작\n");
-            // TUI는 이제 백그라운드 로직 없이 화면만 그리면 됨!
-            rv32i_sim::tui::app::run_tui(hardware)?;
-        } else if args.pipeline {
-            runner::pipeline_simulation(hardware, args.verbose, args.max_steps);
-        } else {
-            runner::single_cycle_simulation(hardware, args.verbose, args.max_steps);
-        }
+        runner::single_cycle_simulation(hardware, args.verbose, args.max_steps as usize);
     }
 
     Ok(())

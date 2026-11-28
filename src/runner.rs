@@ -1,3 +1,4 @@
+use std::path::Path;
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 
 // 💡 SoC 대신 최상위 메인보드인 Hardware를 임포트합니다.
@@ -67,70 +68,48 @@ pub fn single_cycle_simulation(mut hardware: Hardware, verbose: bool, max_steps:
     }
 }
 
-pub fn pipeline_simulation(mut hardware: Hardware, verbose: bool, max_steps: usize) {
+pub fn pipeline_simulation(
+    mut hardware: Hardware,
+    verbose: bool,
+    max_steps: u64,
+    csv_path: Option<&Path>,
+) {
     println!("[3/3] 파이프라인 시뮬레이션 시작\n");
     println!("{:=^70}", " Simulation Running ");
 
-    let mut cycle_count = 0;
+    let mut cycle_count: u64 = 0;
 
     loop {
-        if cycle_count >= max_steps {
-            println!("\n[경고] 최대 실행 클럭 수에 도달하여 종료합니다.");
+        if max_steps > 0 && cycle_count >= max_steps {
+            println!("\n[경고] 최대 실행 클럭 수({max_steps})에 도달하여 종료합니다.");
             break;
         }
 
-        // 1. ecall이 파이프라인 끝자락에 도달했는지 먼저 검사!
-        if hardware.soc.cpu.core0.mem_wb_reg.control.is_ecall {
-            break;
-        }
-
-        // 💡 외부 기기로 분리된 syscon 검사
+        // 외부 기기 syscon 종료 신호 검사 (sbi_shutdown)
         if hardware.syscon.is_halted {
             println!("\n{:=^70}", " System Power Off ");
             println!(">> Exit Code: {}", hardware.syscon.exit_code);
-
-            println!(
-                ">> [CSR Raw] mstatus: {:X?}, mie: {:X?}, mip: {:X?}",
-                hardware
-                    .soc
-                    .cpu
-                    .core0
-                    .csr
-                    .read(0x300, hardware.soc.cpu.core0.privilege_mode),
-                hardware
-                    .soc
-                    .cpu
-                    .core0
-                    .csr
-                    .read(0x304, hardware.soc.cpu.core0.privilege_mode),
-                hardware
-                    .soc
-                    .cpu
-                    .core0
-                    .csr
-                    .read(0x344, hardware.soc.cpu.core0.privilege_mode),
-            );
+            println!(">> Total executed cycles: {} cycles", cycle_count);
             break;
         }
 
-        // 2. [안전장치 1] PC 메모리 범위 이탈 확인
+        // [안전장치 1] PC 메모리 범위 이탈 확인
         if !hardware
             .soc
             .is_valid_mem_addr(hardware.soc.cpu.core0.pc, RAM_SIZE as u32)
         {
             println!(
-                "\n[경고] PC(0x{:08X})가 유효한 메모리(또는 MMIO) 범위를 벗어났습니다. 비정상 종료를 감지하고 시뮬레이션을 중단합니다.",
+                "\n[경고] PC(0x{:08X})가 유효한 메모리(또는 MMIO) 범위를 벗어났습니다.",
                 hardware.soc.cpu.core0.pc
             );
             break;
         }
 
-        // 3. [안전장치 2] 뒤따라오는 쓰레기 명령어가 아닐 때만 메모리 에러 검출
+        // [안전장치 2] 유효한 Load/Store 주소 범위 확인
         if hardware.soc.cpu.core0.ex_mem_reg.control.mem_read
             || hardware.soc.cpu.core0.ex_mem_reg.control.mem_write
         {
             let addr = hardware.soc.cpu.core0.ex_mem_reg.alu_result;
-
             if !hardware.soc.is_valid_mem_addr(addr, RAM_SIZE as u32) {
                 println!("\n[경고] 잘못된 메모리 접근 감지 (주소: 0x{:08X}).", addr);
                 println!(">> Total executed cycles: {} cycles", cycle_count);
@@ -152,10 +131,18 @@ pub fn pipeline_simulation(mut hardware: Hardware, verbose: bool, max_steps: usi
             );
         }
 
-        // 1클럭(사이클) 수행
         hardware.tick();
-
         cycle_count += 1;
+    }
+
+    // ROI 성능 요약 출력 및 CSV 저장
+    hardware.soc.perf.print_summary();
+
+    if let Some(path) = csv_path {
+        match hardware.soc.perf.write_csv(path) {
+            Ok(()) => println!(">> 성능 지표 CSV 저장 완료: {}", path.display()),
+            Err(e) => eprintln!("[오류] CSV 저장 실패 ({}): {}", path.display(), e),
+        }
     }
 }
 

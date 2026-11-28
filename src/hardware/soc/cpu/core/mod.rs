@@ -102,6 +102,8 @@ pub struct Core {
     pub id_ex_reg: IdExRegister,
     pub ex_mem_reg: ExMemRegister,
     pub mem_wb_reg: MemWbRegister,
+
+    pub retired_insts: u64, // 통계수집용 퇴역 명령어 카운터
     // TODO: 향후 확장 시 이곳에 BranchPredictor, ReorderBuffer(OoO) 등을 코어 단위로 장착
 }
 
@@ -130,6 +132,8 @@ impl Core {
             id_ex_reg: IdExRegister::default(),
             ex_mem_reg: ExMemRegister::default(),
             mem_wb_reg: MemWbRegister::default(),
+            
+            retired_insts: 0,
         }
     }
 

@@ -70,13 +70,7 @@ impl<'a, 'b, 'c> SystemBus<'a, 'b, 'c> {
         self.owner = owner;
         let base_addr = dram_offset & !0xF;
 
-        match op(self.dram, base_addr) {
-            OpStatus::Busy => OpStatus::Busy,
-            OpStatus::Complete(result) => {
-                self.owner = BusOwner::None;
-                OpStatus::Complete(result)
-            }
-        }
+        op(self.dram, base_addr)
     }
 
     // 기능 검증용 백도어

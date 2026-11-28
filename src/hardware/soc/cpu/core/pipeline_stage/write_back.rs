@@ -16,4 +16,21 @@ pub fn execute(cpu: &mut Core, mem_wb_reg: MemWbRegister) {
         };
         cpu.regs.write(rd, write_data, true);
     }
+
+    // Default 버블(alu_op == None, 모든 제어 신호 false)을 제외한 유효 명령어만 카운트
+    let is_valid_inst = control.alu_op.is_some()
+        || control.reg_write
+        || control.mem_write
+        || control.branch
+        || control.jump
+        || control.is_ecall
+        || control.is_mret
+        || control.is_sret
+        || control.is_csr
+        || control.is_fence
+        || control.is_fence_i;
+
+    if is_valid_inst {
+        cpu.retired_insts += 1;
+    }
 }
