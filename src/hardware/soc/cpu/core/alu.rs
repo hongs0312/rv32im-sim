@@ -17,8 +17,8 @@ use crate::hardware::units::types::{
     DivOp, IntOp, MulOp, ShiftOp, UnitInputs, UnitOutputs, UnitRequest, UnitState,
 };
 
+use self::types::{AluConfig, AluOperation, AluRequest, AluResult, UnitKind};
 use self::types::{AluInputs, AluOutputs};
-use self::types::{AluOperation, AluRequest, AluResult, AluConfig, UnitKind};
 
 pub struct Alu {
     integer: IntegerUnit,

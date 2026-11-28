@@ -1,6 +1,8 @@
 pub mod branch_controller;
 pub mod control_unit;
 
+use crate::hardware::soc::cpu::core::alu::types::AluOperation;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ControlSignals {
     pub opcode: u8,
@@ -8,22 +10,22 @@ pub struct ControlSignals {
     pub funct7: u8,
 
     // Execution 제어
-    pub alu_src_a: bool, // false: rs1, true: PC (AUIPC, JAL 등에서 필요)
+    pub alu_src_a: bool, // false: rs1, true: PC (AUIPC, JAL 등)
     pub alu_src_b: bool, // false: rs2, true: Immediate
-    pub alu_op: u8,      // ALU Main Opcode
+    pub alu_op: Option<AluOperation>,
 
     // Branch & Jump 제어 (jal/jalr 통합)
     pub branch: bool,  // Conditional Branch (BEQ, BNE 등)
-    pub jump: bool,    // Unconditional Jump (JAL, JALR 통합!)
+    pub jump: bool,    // Unconditional Jump (JAL, JALR 통합)
     pub is_jalr: bool, // JALR 특화 (Base가 PC가 아닌 rs1임을 구분)
 
     // Memory 제어
     pub mem_read: bool,
     pub mem_write: bool,
-    pub is_fence: bool,   // FENCE 명령어 처리용
-    pub is_fence_i: bool, // FENCE.I 명령어 처리용
+    pub is_fence: bool,
+    pub is_fence_i: bool,
 
-    // Write Back 제어 (3-to-1 MUX 제어로 변경)
+    // Write Back 제어
     pub reg_write: bool,
     pub wb_src: bool, // false: ALU Output, true: Memory
 
@@ -33,16 +35,16 @@ pub struct ControlSignals {
 
     pub is_ecall: bool,
     pub is_csr: bool,
-    pub csr_op: u8, // 0: Read, 1: Write, 2: Set, 3: Clear
+    pub csr_op: u8, // funct3 원본 유지 (bit 2: 즉시값 여부, bit 1..0: RW/RS/RC)
 }
+
 impl ControlSignals {
     pub fn new(opcode: u8, funct3: u8, funct7: u8) -> Self {
         Self {
             opcode,
             funct3,
             funct7,
-
-            ..Default::default() // 나머지 필드는 기본값으로 초기화
+            ..Default::default()
         }
     }
 }
@@ -54,9 +56,9 @@ impl Default for ControlSignals {
             funct3: 0x0,
             funct7: 0x00,
 
-            alu_src_a: false, // rs1 기본
-            alu_src_b: true,  // Imm 기본 (ADDI)
-            alu_op: 0b11,     // I-Type ALU
+            alu_src_a: false,
+            alu_src_b: false,
+            alu_op: None,
 
             branch: false,
             jump: false,
@@ -64,11 +66,11 @@ impl Default for ControlSignals {
 
             mem_read: false,
             mem_write: false,
-            is_fence: false,   // FENCE 명령어 처리용
-            is_fence_i: false, // FENCE.I 명령어 처리용
+            is_fence: false,
+            is_fence_i: false,
 
-            reg_write: false, // NOP일 때 Safe
-            wb_src: false,    // ALU 결과 기본
+            reg_write: false,
+            wb_src: false,
 
             is_mret: false,
             is_sret: false,

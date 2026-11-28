@@ -1,7 +1,7 @@
 use crate::hardware::clocked::CycleState;
 
 // 유닛 연산 종류
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IntOp {
     Add,
     Sub,
@@ -13,14 +13,14 @@ pub enum IntOp {
     PassB,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShiftOp {
     Sll,
     Srl,
     Sra,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MulOp {
     Mul,
     Mulh,
@@ -28,7 +28,7 @@ pub enum MulOp {
     Mulhu,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DivOp {
     Div,
     Divu,
