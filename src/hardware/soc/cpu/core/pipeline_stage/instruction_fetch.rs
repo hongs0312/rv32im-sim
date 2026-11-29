@@ -1,52 +1,43 @@
-use crate::hardware::soc::cpu::core::Core;
-use crate::hardware::soc::cpu::core::mmu::Mmu;
-use crate::hardware::soc::system_bus::SystemBus;
-
+use crate::hardware::soc::cpu::core::PrivilegeMode;
 use crate::hardware::soc::cpu::core::Trap;
-use crate::hardware::soc::cpu::core::mmu::AccessType;
-use crate::hardware::soc::system_bus::BusOwner;
+use crate::hardware::soc::cpu::core::cache::L1Cache;
+use crate::hardware::soc::cpu::core::csr::CsrFile;
+use crate::hardware::soc::cpu::core::mmu::{AccessType, Mmu};
+use crate::hardware::soc::system_bus::{BusOwner, SystemBus};
 use crate::hardware::soc::types::OpStatus;
 
 use super::IfIdRegister;
 
 pub fn execute(
-    core: &mut Core,
+    i_cache: &mut L1Cache,
+    csr: &CsrFile,
+    privilege_mode: PrivilegeMode,
+    pc: u32,
     bus: &mut SystemBus,
     inject_nop: bool,
 ) -> Result<OpStatus<IfIdRegister>, Trap> {
     if inject_nop {
         return Ok(OpStatus::Complete(IfIdRegister {
-            pc: core.pc,
-            instruction: 0x00000013,
+            pc,
+            instruction: 0x0000_0013,
         }));
     }
 
-    let cur_pc = core.pc;
-    let satp = core.csr.satp;
-    let sstatus = core.csr.mstatus;
-
     let paddr = Mmu::translate(
-        core.pc,
+        pc,
         AccessType::Instruction,
-        core.privilege_mode,
-        satp,
-        sstatus,
+        privilege_mode,
+        csr.satp,
+        csr.mstatus,
         |addr| bus.read_paddr_u32_sync(addr),
     )?;
 
-    // MMIO 접근 시 예외 발생
-    if bus.is_mmio(cur_pc) {
-        return Err(Trap {
-            cause: 1,
-            tval: cur_pc,
-        }); // MMIO 접근 시 예외 발생
+    if bus.is_mmio(pc) {
+        return Err(Trap { cause: 1, tval: pc });
     }
 
-    match core.i_cache.read(BusOwner::ICache, paddr, bus) {
+    match i_cache.read(BusOwner::ICache, paddr, bus) {
         OpStatus::Busy => Ok(OpStatus::Busy),
-        OpStatus::Complete(instruction) => Ok(OpStatus::Complete(IfIdRegister {
-            pc: cur_pc,
-            instruction,
-        })),
+        OpStatus::Complete(instruction) => Ok(OpStatus::Complete(IfIdRegister { pc, instruction })),
     }
 }

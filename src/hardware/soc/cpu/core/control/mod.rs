@@ -1,5 +1,7 @@
 pub mod branch_controller;
 pub mod control_unit;
+pub mod forwarding_unit;
+pub mod hazard_detection_unit;
 
 use crate::hardware::soc::cpu::core::alu::types::AluOperation;
 
