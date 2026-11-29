@@ -1,5 +1,5 @@
-use std::path::Path;
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
+use std::path::Path;
 
 // 💡 SoC 대신 최상위 메인보드인 Hardware를 임포트합니다.
 use crate::RAM_SIZE;

@@ -123,11 +123,19 @@ impl PerfMonitor {
                 }
                 PerfCmd::Stop => {
                     if let Some(mut roi) = self.active_roi.take() {
-                        roi.retired_insts = snap.retired_insts.saturating_sub(self.start_snap.retired_insts);
-                        roi.icache_hits = snap.icache_hits.saturating_sub(self.start_snap.icache_hits);
-                        roi.icache_misses = snap.icache_misses.saturating_sub(self.start_snap.icache_misses);
-                        roi.dcache_hits = snap.dcache_hits.saturating_sub(self.start_snap.dcache_hits);
-                        roi.dcache_misses = snap.dcache_misses.saturating_sub(self.start_snap.dcache_misses);
+                        roi.retired_insts = snap
+                            .retired_insts
+                            .saturating_sub(self.start_snap.retired_insts);
+                        roi.icache_hits =
+                            snap.icache_hits.saturating_sub(self.start_snap.icache_hits);
+                        roi.icache_misses = snap
+                            .icache_misses
+                            .saturating_sub(self.start_snap.icache_misses);
+                        roi.dcache_hits =
+                            snap.dcache_hits.saturating_sub(self.start_snap.dcache_hits);
+                        roi.dcache_misses = snap
+                            .dcache_misses
+                            .saturating_sub(self.start_snap.dcache_misses);
                         self.records.push(roi);
                     }
                     return;
@@ -168,7 +176,15 @@ impl PerfMonitor {
         println!("\n{:=^88}", " ROI Performance Summary ");
         println!(
             "{:<6} {:>10} {:>6} {:>9} {:>9} {:>10} {:>10} {:>10} {:>8}",
-            "ROI", "Cycles", "IPC", "I$ Hit%", "D$ Hit%", "Bus(CPU)", "Bus(DMA)", "Sys(Comp)", "PE Util%"
+            "ROI",
+            "Cycles",
+            "IPC",
+            "I$ Hit%",
+            "D$ Hit%",
+            "Bus(CPU)",
+            "Bus(DMA)",
+            "Sys(Comp)",
+            "PE Util%"
         );
         for r in &self.records {
             println!(

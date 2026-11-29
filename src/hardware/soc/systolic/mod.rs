@@ -277,11 +277,7 @@ impl SystolicArray {
         if self.state != SystolicState::Computing {
             return 0;
         }
-        self.pes
-            .iter()
-            .flatten()
-            .filter(|pe| pe.is_active)
-            .count() as u64
+        self.pes.iter().flatten().filter(|pe| pe.is_active).count() as u64
     }
 }
 

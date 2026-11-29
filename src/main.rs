@@ -2,8 +2,8 @@ use clap::Parser;
 use std::path::{Path, PathBuf};
 
 use rv32i_sim::RAM_SIZE;
-use rv32i_sim::{loader, logger, runner};
 use rv32i_sim::hardware::Hardware;
+use rv32i_sim::{loader, logger, runner};
 
 #[derive(Parser, Debug)]
 #[command(author, version, about = "RV32I C-Code Compiler & Pipelined Simulator")]

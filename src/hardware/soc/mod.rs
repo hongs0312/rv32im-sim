@@ -1,16 +1,16 @@
 // src/hardware/soc/mod.rs
 pub mod cpu;
 pub mod memory;
+pub mod perf;
 pub mod system_bus;
 pub mod systolic;
 pub mod types;
-pub mod perf;
 
 use cpu::Cpu;
 use memory::{DRAM_BASE, Dram};
+use perf::{PERF_BASE, PERF_SIZE, PerfMonitor, PerfSnapshot};
 use system_bus::{BusOwner, SystemBus};
 use systolic::{SYSTOLIC_BASE, SYSTOLIC_SIZE, SystolicArray};
-use perf::{PERF_BASE, PERF_SIZE, PerfMonitor, PerfSnapshot};
 
 use crate::hardware::IrqLines;
 use crate::hardware::clint::{CLINT_BASE, CLINT_SIZE};
@@ -90,12 +90,13 @@ impl SoC {
             ];
 
             // 4. CPU 버스 생성 및 Cpu::tick 실행
-            let mut sys_bus = SystemBus::new(self.bus_owner, &mut self.dram, &mut int_mmio, ext_mmio);
+            let mut sys_bus =
+                SystemBus::new(self.bus_owner, &mut self.dram, &mut int_mmio, ext_mmio);
             self.cpu.tick(&mut sys_bus, inject_nop);
 
             self.bus_owner = sys_bus.owner;
         }
-        
+
         // 5. 성능 카운터 1사이클 누적
         let cycle_bus_owner = if dma_owner != BusOwner::None {
             dma_owner
