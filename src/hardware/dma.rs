@@ -4,30 +4,59 @@ pub const DMA_BLOCK_BYTES: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DmaCommand {
-    Read { base_addr: u32, block_count: usize },
-    Write { base_addr: u32, block_count: usize },
+    Read {
+        base_addr: u32,
+        block_count: usize,
+        row_blocks: usize,
+        stride_bytes: usize,
+    },
+    Write {
+        base_addr: u32,
+        block_count: usize,
+        row_blocks: usize,
+        stride_bytes: usize,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DmaTransfer {
     pub base_addr: u32,
     pub block_count: usize,
+    pub row_blocks: usize,
+    pub stride_bytes: usize,
     pub issue_idx: usize,
     pub collect_idx: usize,
 }
 
 impl DmaTransfer {
-    const fn new(base_addr: u32, block_count: usize) -> Self {
+    const fn new(
+        base_addr: u32,
+        block_count: usize,
+        row_blocks: usize,
+        stride_bytes: usize,
+    ) -> Self {
         Self {
             base_addr,
             block_count,
+            row_blocks: if row_blocks == 0 {
+                block_count
+            } else {
+                row_blocks
+            },
+            stride_bytes,
             issue_idx: 0,
             collect_idx: 0,
         }
     }
 
     const fn block_addr(&self, idx: usize) -> u32 {
-        self.base_addr + (idx * DMA_BLOCK_BYTES) as u32
+        if self.stride_bytes == 0 || self.row_blocks == 0 {
+            self.base_addr + (idx * DMA_BLOCK_BYTES) as u32
+        } else {
+            let row = idx / self.row_blocks;
+            let col = idx % self.row_blocks;
+            self.base_addr + (row * self.stride_bytes + col * DMA_BLOCK_BYTES) as u32
+        }
     }
 }
 
@@ -142,21 +171,35 @@ impl Clocked for BlockDma {
                         DmaCommand::Read {
                             base_addr,
                             block_count,
+                            row_blocks,
+                            stride_bytes,
                         } => {
                             if block_count == 0 {
                                 DmaState::Done
                             } else {
-                                DmaState::Reading(DmaTransfer::new(base_addr, block_count))
+                                DmaState::Reading(DmaTransfer::new(
+                                    base_addr,
+                                    block_count,
+                                    row_blocks,
+                                    stride_bytes,
+                                ))
                             }
                         }
                         DmaCommand::Write {
                             base_addr,
                             block_count,
+                            row_blocks,
+                            stride_bytes,
                         } => {
                             if block_count == 0 {
                                 DmaState::Done
                             } else {
-                                DmaState::Writing(DmaTransfer::new(base_addr, block_count))
+                                DmaState::Writing(DmaTransfer::new(
+                                    base_addr,
+                                    block_count,
+                                    row_blocks,
+                                    stride_bytes,
+                                ))
                             }
                         }
                     };

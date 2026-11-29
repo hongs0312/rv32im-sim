@@ -49,6 +49,13 @@ impl ProcessingElement {
         }
     }
 
+    /// 누적(k > 0) 시 psum은 유지하고 내부 파이프라인 레지스터만 초기화
+    pub fn reset_pipeline(&mut self) {
+        let psum = self.psum;
+        *self = Self::new();
+        self.psum = psum;
+    }
+
     pub fn clear(&mut self) {
         *self = Self::new();
     }

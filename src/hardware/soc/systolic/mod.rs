@@ -13,10 +13,16 @@ use scratchpad::Scratchpad;
 pub const ARRAY_SIZE: usize = 16;
 pub const INNER_DIM: usize = 16;
 
+pub const CTRL_START: u32 = 1 << 0;
+pub const CTRL_ACCUMULATE: u32 = 1 << 1;
+pub const CTRL_SKIP_STORE: u32 = 1 << 2;
+
 // Systolic Array의 DMA 전송 블록 수 계산 (16바이트 = u32 4개 단위)
 const A_BLOCKS: usize = (ARRAY_SIZE * INNER_DIM) / 4;
 const B_BLOCKS: usize = (INNER_DIM * ARRAY_SIZE) / 4;
 const C_BLOCKS: usize = (ARRAY_SIZE * ARRAY_SIZE) / 4;
+
+const ROW_BLOCKS: usize = ARRAY_SIZE / 4; // 16원소 = 64B = 4블록
 
 pub const SYSTOLIC_BASE: u32 = 0x4000_0000;
 pub const SYSTOLIC_SIZE: u32 = 0x1000; // 4KB
@@ -42,6 +48,10 @@ pub struct SystolicArray {
     pub addr_a: u32,
     pub addr_b: u32,
     pub addr_c: u32,
+    pub stride_a: u32,
+    pub stride_b: u32,
+    pub stride_c: u32,
+    pub store_c: bool,
     pub state: SystolicState,
 
     pub dma: BlockDma,
@@ -59,6 +69,10 @@ impl SystolicArray {
             addr_a: 0,
             addr_b: 0,
             addr_c: 0,
+            stride_a: (INNER_DIM * 4) as u32,
+            stride_b: (ARRAY_SIZE * 4) as u32,
+            stride_c: (ARRAY_SIZE * 4) as u32,
+            store_c: true,
             state: SystolicState::Idle,
 
             dma: BlockDma::new(),
@@ -70,16 +84,27 @@ impl SystolicArray {
         }
     }
 
+    /// 기존 단일 16x16 호출 호환용
     pub fn start(&mut self, addr_a: u32, addr_b: u32, addr_c: u32) {
-        self.status = 1;
         self.addr_a = addr_a;
         self.addr_b = addr_b;
         self.addr_c = addr_c;
+        self.start_with_ctrl(CTRL_START);
+    }
+
+    pub fn start_with_ctrl(&mut self, ctrl: u32) {
+        let accumulate = (ctrl & CTRL_ACCUMULATE) != 0;
+        self.store_c = (ctrl & CTRL_SKIP_STORE) == 0;
+        self.status = 1;
 
         self.scratchpad.clear();
         for row in 0..ARRAY_SIZE {
             for col in 0..ARRAY_SIZE {
-                self.pes[row][col].clear();
+                if accumulate {
+                    self.pes[row][col].reset_pipeline();
+                } else {
+                    self.pes[row][col].clear();
+                }
             }
         }
 
@@ -144,7 +169,12 @@ impl SystolicArray {
 
                 let total_cycles = (ARRAY_SIZE * 2 - 2) + (INNER_DIM - 1) + MAC_LATENCY;
                 if self.cycle >= total_cycles {
-                    self.state = SystolicState::Storing;
+                    if self.store_c {
+                        self.state = SystolicState::Storing;
+                    } else {
+                        self.state = SystolicState::Done;
+                        self.status = 2;
+                    }
                 }
             }
 
@@ -164,10 +194,17 @@ impl SystolicArray {
         block_count: usize,
         is_a: bool,
     ) -> bool {
+        let stride_bytes = if is_a {
+            self.stride_a as usize
+        } else {
+            self.stride_b as usize
+        };
         let start = if self.dma.is_ready_for_start() {
             Some(DmaCommand::Read {
                 base_addr,
                 block_count,
+                row_blocks: ROW_BLOCKS,
+                stride_bytes,
             })
         } else {
             None
@@ -226,6 +263,8 @@ impl SystolicArray {
             Some(DmaCommand::Write {
                 base_addr: self.addr_c,
                 block_count: C_BLOCKS,
+                row_blocks: ROW_BLOCKS,
+                stride_bytes: self.stride_c as usize,
             })
         } else {
             None
