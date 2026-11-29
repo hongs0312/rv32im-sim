@@ -74,8 +74,6 @@ impl Clocked for ShifterUnit {
                     );
                 };
 
-                // assert_eq!(request.operation.unit(), UnitKind::Shift);
-
                 UnitState::Running {
                     cycles_left: self.latency,
                     request,

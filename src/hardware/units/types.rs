@@ -1,39 +1,32 @@
 use crate::hardware::clocked::CycleState;
 
 // 유닛 연산 종류
+#[rustfmt::skip]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IntOp {
-    Add,
-    Sub,
-    And,
-    Or,
-    Xor,
-    Slt,
-    Sltu,
-    PassB,
+    Add, Sub, 
+    And, Or, Xor,
+    Slt, Sltu, PassB,
 }
 
+#[rustfmt::skip]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ShiftOp {
-    Sll,
-    Srl,
-    Sra,
+    Sll, Srl, Sra,
 }
 
+#[rustfmt::skip]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MulOp {
-    Mul,
-    Mulh,
-    Mulhsu,
-    Mulhu,
+    Mul, Mulh,
+    Mulhsu, Mulhu,
 }
 
+#[rustfmt::skip]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DivOp {
-    Div,
-    Divu,
-    Rem,
-    Remu,
+    Div, Divu,
+    Rem, Remu,
 }
 
 // 유닛 요청 구조체

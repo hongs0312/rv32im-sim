@@ -35,8 +35,6 @@ impl IntegerUnit {
             IntOp::Sltu => u32::from(a < b),
 
             IntOp::PassB => b, // Lui
-
-                               // _ => unreachable!("정수 유닛에 잘못된 연산이 전달되었습니다."),
         }
     }
 
@@ -83,9 +81,6 @@ impl Clocked for IntegerUnit {
                         UnitState::Idle,
                     );
                 };
-
-                // 정수 연산 요청인지 확인
-                // assert_eq!(request.operation.unit(), UnitKind::Integer);
 
                 UnitState::Running {
                     cycles_left: self.latency,

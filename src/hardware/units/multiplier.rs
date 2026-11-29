@@ -93,9 +93,6 @@ impl Clocked for MultiplierUnit {
                     );
                 };
 
-                // 곱셈 연산 요청인지 확인
-                // assert_eq!(request.operation.unit(), UnitKind::Multiply);
-
                 UnitState::Running {
                     cycles_left: self.latency,
                     request,
