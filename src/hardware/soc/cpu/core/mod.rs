@@ -21,11 +21,11 @@ use crate::hardware::clocked::Clocked;
 use crate::hardware::soc::cpu::core::alu::{Alu, AluState};
 use crate::hardware::soc::cpu::core::cache::L1Cache;
 use crate::hardware::soc::cpu::core::control::branch_controller::BranchController;
+use crate::hardware::soc::cpu::core::csr::CsrFile;
+use crate::hardware::soc::cpu::core::register::RegisterFile;
 use crate::hardware::soc::cpu::core::control::hazard_detection_unit::{
     HazardDetectionUnit, LatchAction, PipelineStalls,
 };
-use crate::hardware::soc::cpu::core::csr::CsrFile;
-use crate::hardware::soc::cpu::core::register::RegisterFile;
 use crate::hardware::soc::system_bus::SystemBus;
 use crate::hardware::soc::types::OpStatus;
 

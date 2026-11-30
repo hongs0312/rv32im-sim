@@ -1,33 +1,13 @@
+use crate::hardware::clocked::CycleState;
 use crate::hardware::soc::types::OpStatus;
+
+use super::types::{BankRequest, BankState};
 
 pub const ROW_SIZE: usize = 1024; // Size of a row in bytes
 
 const RP_CYCLES: u8 = 3; // Precharge time in cycles
 const RCD_CYCLES: u8 = 3; // Row to Column Delay in cycles
 const CAS_CYCLES: u8 = 3; // Column Access Strobe time
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BankState {
-    Idle,
-    Precharging {
-        cycles_left: u8,
-        target_row: usize,
-        target_offset: usize,
-        is_write: bool,
-    }, // tRP
-    Activating {
-        cycles_left: u8,
-        target_row: usize,
-        target_offset: usize,
-        is_write: bool,
-    }, // tRCD
-    Accessing {
-        cycles_left: u8,
-        target_row: usize,
-        target_offset: usize,
-        is_write: bool,
-    }, // tCAS
-}
 
 pub struct MemoryBank {
     pub data: Vec<u8>,
@@ -48,31 +28,21 @@ impl MemoryBank {
 
     #[rustfmt::skip]
     pub fn tick(&mut self) {
+        if self.state.tick_wait() {
+            return;
+        }
+
         match self.state {
             BankState::Idle => {}
-            BankState::Precharging { cycles_left, target_row, target_offset, is_write } => {
-                if cycles_left > 1 {
-                    self.state = BankState::Precharging { cycles_left: cycles_left - 1, target_row, target_offset, is_write };
-                } else {
-                    self.active_row = None;
-                    self.state = BankState::Activating { cycles_left: RCD_CYCLES, target_row, target_offset, is_write };
-                }
+            BankState::Precharging {req, ..} => {
+                self.active_row = None;
+                self.state = BankState::Activating { cycles_left: RCD_CYCLES, req};
             }
-
-            BankState::Activating { cycles_left, target_row, target_offset, is_write } => {
-                if cycles_left > 1 {
-                    self.state = BankState::Activating { cycles_left: cycles_left - 1, target_row, target_offset, is_write };
-                } else {
-                    self.active_row = Some(target_row);
-                    self.state = BankState::Accessing { cycles_left: CAS_CYCLES, target_row, target_offset, is_write };
-                }
+            BankState::Activating { req, .. } => {
+                    self.active_row = Some(req.row);
+                    self.state = BankState::Accessing { cycles_left: CAS_CYCLES, req };
             }
-
-            BankState::Accessing { cycles_left, target_row, target_offset, is_write } => {
-                if cycles_left > 0 {
-                    self.state = BankState::Accessing { cycles_left: cycles_left - 1, target_row, target_offset, is_write };
-                }
-            }
+            BankState::Accessing { .. } => {}
         }
     }
 
@@ -95,12 +65,13 @@ impl MemoryBank {
 
     #[rustfmt::skip]
     fn start_transaction(&mut self, row: usize, offset: usize, is_write: bool) {
+        let req = BankRequest { row, offset, is_write };
         if self.active_row == Some(row) {
-            self.state = BankState::Accessing { cycles_left: CAS_CYCLES, target_row: row, target_offset: offset, is_write };
+            self.state = BankState::Accessing { cycles_left: CAS_CYCLES, req };
         } else if self.active_row.is_some() {
-            self.state = BankState::Precharging { cycles_left: RP_CYCLES, target_row: row, target_offset: offset, is_write };
+            self.state = BankState::Precharging { cycles_left: RP_CYCLES, req };
         } else {
-            self.state = BankState::Activating { cycles_left: RCD_CYCLES, target_row: row, target_offset: offset, is_write };
+            self.state = BankState::Activating { cycles_left: RCD_CYCLES, req };
         }
     }
 
@@ -108,8 +79,8 @@ impl MemoryBank {
     pub fn collect_read(&mut self, row: usize, offset: usize) -> OpStatus<[u8; 16]> {
         match self.state {
             // 지연 시간이 0이 되었고, 주소와 작업 종류가 일치할 때만 데이터 내어줌
-            BankState::Accessing { cycles_left: 0, target_row, target_offset, is_write: false }
-                if target_row == row && target_offset == offset =>
+            BankState::Accessing { cycles_left: 0, req }
+                if req.row == row && req.offset == offset =>
             {
                 self.state = BankState::Idle;
                 let mut block = [0u8; 16];
@@ -124,8 +95,8 @@ impl MemoryBank {
     #[rustfmt::skip]
     pub fn collect_write(&mut self, row: usize, offset: usize) -> OpStatus<()> {
         match self.state {
-            BankState::Accessing { cycles_left: 0, target_row, target_offset, is_write: true }
-                if target_row == row && target_offset == offset =>
+            BankState::Accessing { cycles_left: 0, req }
+                if req.row == row && req.offset == offset =>
             {
                 self.state = BankState::Idle;
                 let base = row * ROW_SIZE + offset;

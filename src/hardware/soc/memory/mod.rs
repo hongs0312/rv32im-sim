@@ -1,6 +1,7 @@
 use crate::hardware::soc::types::OpStatus;
 
 pub mod bank;
+pub mod types;
 
 use self::bank::{MemoryBank, ROW_SIZE};
 
