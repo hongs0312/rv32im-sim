@@ -7,7 +7,10 @@ const INST_JAL_X1_0X100: u32 = 0x1000_00EF; // jal x1, +0x100
 
 #[test]
 fn resolve_redirect_defers_while_mem_busy() {
-    let ex_reg = ExMemRegister { valid: true, ..Default::default() };
+    let ex_reg = ExMemRegister {
+        valid: true,
+        ..Default::default()
+    };
 
     let ex_out = ExStageOutput {
         next_reg: ex_reg,
