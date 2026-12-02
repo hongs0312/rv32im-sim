@@ -52,10 +52,7 @@ impl HazardDetectionUnit {
         (rs1 == id_ex.rd) || (rs2 == id_ex.rd)
     }
 
-    pub fn resolve(
-        stalls: PipelineStalls,
-        redirect: RedirectFlush,
-    ) -> PipelineControl {
+    pub fn resolve(stalls: PipelineStalls, redirect: RedirectFlush) -> PipelineControl {
         let has_redirect = redirect != RedirectFlush::None;
 
         let stall_mem = stalls.mem_busy;

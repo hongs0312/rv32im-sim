@@ -100,7 +100,7 @@ pub fn os_simulation(mut board: Board, verbose: bool, max_steps: u64) -> StopRea
     let mut cycle_count: u64 = 0;
     let raw_mode = RawModeGuard::enable();
 
-    let reason = loop {
+    loop {
         if max_steps > 0 && cycle_count >= max_steps {
             drop(raw_mode);
             println!("\n[경고] 최대 실행 클럭 수({max_steps})에 도달하여 종료합니다.");
@@ -130,9 +130,7 @@ pub fn os_simulation(mut board: Board, verbose: bool, max_steps: u64) -> StopRea
 
         board.tick();
         cycle_count += 1;
-    };
-
-    reason
+    }
 }
 
 fn log_cycle_state(cycle: u64, board: &Board) {

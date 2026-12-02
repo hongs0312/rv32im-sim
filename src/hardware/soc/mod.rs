@@ -14,10 +14,8 @@ use systolic::{SYSTOLIC_BASE, SYSTOLIC_SIZE, SystolicArray};
 
 use crate::hardware::IrqLines;
 
-const INTERNAL_MMIO_RANGES: &[(u32, u32)] = &[
-    (SYSTOLIC_BASE, SYSTOLIC_SIZE),
-    (PERF_BASE, PERF_SIZE),
-];
+const INTERNAL_MMIO_RANGES: &[(u32, u32)] =
+    &[(SYSTOLIC_BASE, SYSTOLIC_SIZE), (PERF_BASE, PERF_SIZE)];
 
 pub struct SoC {
     pub cpu: Cpu,

@@ -12,7 +12,6 @@ pub mod decoder;
 pub mod mmu;
 pub mod register;
 pub mod types;
-pub mod tests;
 
 pub mod pipeline_stage;
 
@@ -134,17 +133,15 @@ impl Core {
         let (mem_busy, mem_wb) = self.step_mem_stage(mem_bus, &mut pending_trap);
 
         // 2. 비동기 인터럽트 선점 (MEM이 비지가 아닐 때 EX/ID/IF 생략 후 즉시 트랩 진입)
-        if !mem_busy {
-            if let Some(cause) = self.csr.check_pending_interrupt(self.privilege_mode) {
-                let epc = self.oldest_uncommitted_pc();
-                self.apply_redirect(RedirectEvent::Interrupt { cause, epc }, mem_bus);
-                self.alu.commit(AluState::default());
-                self.if_id_reg = IfIdRegister::default();
-                self.id_ex_reg = IdExRegister::default();
-                self.ex_mem_reg = ExMemRegister::default();
-                self.mem_wb_reg = mem_wb;
-                return;
-            }
+        if !mem_busy && let Some(cause) = self.csr.check_pending_interrupt(self.privilege_mode) {
+            let epc = self.oldest_uncommitted_pc();
+            self.apply_redirect(RedirectEvent::Interrupt { cause, epc }, mem_bus);
+            self.alu.commit(AluState::default());
+            self.if_id_reg = IfIdRegister::default();
+            self.id_ex_reg = IdExRegister::default();
+            self.ex_mem_reg = ExMemRegister::default();
+            self.mem_wb_reg = mem_wb;
+            return;
         }
 
         // 3. EX, ID, IF
@@ -376,3 +373,6 @@ impl Default for Core {
         Self::new()
     }
 }
+
+#[cfg(test)]
+pub mod tests;

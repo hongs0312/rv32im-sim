@@ -23,10 +23,10 @@ pub fn draw(f: &mut Frame, area: Rect, snapshot: &Snapshot) {
         .split(area);
 
     let mut gpr_text = String::new();
-    for i in 0..32 {
+    for (i, name) in ABI_NAMES.iter().enumerate() {
         // "별명(x번호)" 형태의 문자열 생성 (예: "ra(x1)", "s11(x27)")
         let x_num = format!("(x{})", i);
-        let reg_name = format!("{:<4} {:<5}", ABI_NAMES[i], x_num);
+        let reg_name = format!("{:<4} {:<5}", name, x_num);
 
         // 너비를 9칸({:<9})으로 고정하여 줄을 반듯하게 맞춤
         gpr_text.push_str(&format!(

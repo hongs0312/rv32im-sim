@@ -35,7 +35,7 @@ impl VirtioBlk {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
-            .create(true)
+            .truncate(true)
             .open(image_path)
             .expect("Failed to open disk image");
 
@@ -189,9 +189,8 @@ impl VirtioBlk {
                     let word = read32(dram, data_paddr + (data_len - remainder));
                     let bytes = word.to_le_bytes();
                     let start_idx = (data_len - remainder) as usize;
-                    for j in 0..remainder as usize {
-                        write_buf[start_idx + j] = bytes[j];
-                    }
+                    let rem = remainder as usize;
+                    write_buf[start_idx..start_idx + rem].copy_from_slice(&bytes[..rem]);
                 }
 
                 // 디스크 이미지 파일에 덮어쓰기

@@ -7,8 +7,7 @@ const INST_JAL_X1_0X100: u32 = 0x1000_00EF; // jal x1, +0x100
 
 #[test]
 fn resolve_redirect_defers_while_mem_busy() {
-    let mut ex_reg = ExMemRegister::default();
-    ex_reg.valid = true;
+    let ex_reg = ExMemRegister { valid: true, ..Default::default() };
 
     let ex_out = ExStageOutput {
         next_reg: ex_reg,
@@ -86,8 +85,7 @@ fn jal_redirect_waits_for_mem_busy_and_preserves_link_register() {
         &MemWbRegister::default(),
         false,
     )
-    .expect("LW EX stage should succeed")
-    else {
+    .expect("LW EX stage should succeed") else {
         panic!("LW EX stage should complete in 1 cycle");
     };
 
