@@ -5,6 +5,16 @@ pub mod hazard_detection_unit;
 
 use crate::hardware::soc::cpu::core::alu::types::AluOperation;
 
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum SystemOp {
+    #[default]
+    None,
+    Ecall, Mret, Sret,
+    Fence, FenceI,
+    Csr(u8), // 기존 csr_op (= funct3)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ControlSignals {
     pub opcode: u8,
@@ -24,20 +34,13 @@ pub struct ControlSignals {
     // Memory 제어
     pub mem_read: bool,
     pub mem_write: bool,
-    pub is_fence: bool,
-    pub is_fence_i: bool,
 
     // Write Back 제어
     pub reg_write: bool,
     pub wb_src: bool, // false: ALU Output, true: Memory
 
-    // System
-    pub is_mret: bool,
-    pub is_sret: bool,
-
-    pub is_ecall: bool,
-    pub is_csr: bool,
-    pub csr_op: u8, // funct3 원본 유지 (bit 2: 즉시값 여부, bit 1..0: RW/RS/RC)
+    // System 제어
+    pub system_op: SystemOp,
 }
 
 impl ControlSignals {
@@ -68,18 +71,11 @@ impl Default for ControlSignals {
 
             mem_read: false,
             mem_write: false,
-            is_fence: false,
-            is_fence_i: false,
 
             reg_write: false,
             wb_src: false,
 
-            is_mret: false,
-            is_sret: false,
-
-            is_ecall: false,
-            is_csr: false,
-            csr_op: 0,
+            system_op: SystemOp::None,
         }
     }
 }

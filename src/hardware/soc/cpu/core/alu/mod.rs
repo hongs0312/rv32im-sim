@@ -5,7 +5,6 @@
     - ALU 제어 신호는 opcode, funct3, funct7 필드에 따라 결정되며, 다양한 산술 및 논리 연산을 지원합니다.
     - Branch 명령어의 경우, ALU는 비교 연산을 수행하여 조건 분기 여부를 결정합니다.
 */
-pub mod decode;
 pub mod types;
 
 use crate::hardware::clocked::Clocked;

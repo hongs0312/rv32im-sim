@@ -11,12 +11,15 @@ use super::control::ControlSignals;
 pub struct IfIdRegister {
     pub pc: u32,
     pub instruction: u32,
+
+    pub valid: bool, // 유효한 명령어인지 여부 (false = 파이프라인 버블)
 }
 impl Default for IfIdRegister {
     fn default() -> Self {
         Self {
             pc: 0,
             instruction: 0x00000013, // NOP 명령어로 초기화
+            valid: false,
         }
     }
 }
@@ -35,6 +38,8 @@ pub struct IdExRegister {
     pub rs2_data: u32,
 
     pub imm: i32,
+
+    pub valid: bool, // 유효한 명령어인지 여부 (false = 파이프라인 버블)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -43,13 +48,13 @@ pub struct ExMemRegister {
 
     pub pc: u32,
 
-    pub target_pc: u32,
-
-    pub zero: bool,
+    pub branch_target: Option<u32>,
     pub alu_result: u32,
 
     pub rd: u8,
     pub rs2_data: u32,
+
+    pub valid: bool, // 유효한 명령어인지 여부 (false = 파이프라인 버블)
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -59,4 +64,6 @@ pub struct MemWbRegister {
     pub alu_result: u32,
     pub mem_data: u32,
     pub rd: u8,
+
+    pub valid: bool, // 유효한 명령어인지 여부 (false = 파이프라인 버블)
 }

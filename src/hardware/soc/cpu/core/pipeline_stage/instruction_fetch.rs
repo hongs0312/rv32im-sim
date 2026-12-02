@@ -14,15 +14,7 @@ pub fn execute(
     privilege_mode: PrivilegeMode,
     pc: u32,
     bus: &mut SystemBus,
-    inject_nop: bool,
 ) -> Result<OpStatus<IfIdRegister>, Trap> {
-    if inject_nop {
-        return Ok(OpStatus::Complete(IfIdRegister {
-            pc,
-            instruction: 0x0000_0013,
-        }));
-    }
-
     let paddr = Mmu::translate(
         pc,
         AccessType::Instruction,
@@ -32,12 +24,16 @@ pub fn execute(
         |addr| bus.read_paddr_u32_sync(addr),
     )?;
 
-    if bus.is_mmio(pc) {
+    if bus.is_mmio(paddr) {
         return Err(Trap { cause: 1, tval: pc });
     }
 
     match i_cache.read(BusOwner::ICache, paddr, bus) {
         OpStatus::Busy => Ok(OpStatus::Busy),
-        OpStatus::Complete(instruction) => Ok(OpStatus::Complete(IfIdRegister { pc, instruction })),
+        OpStatus::Complete(instruction) => Ok(OpStatus::Complete(IfIdRegister {
+            pc,
+            instruction,
+            valid: true,
+        })),
     }
 }

@@ -1,9 +1,14 @@
 use clap::Parser;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
 use rv32i_sim::RAM_SIZE;
-use rv32i_sim::hardware::Hardware;
+use rv32i_sim::hardware::Board;
 use rv32i_sim::{loader, logger, runner};
+
+const OS_DIR: &str = "files/1000_os";
+const OS_LINKER_SCRIPT: &str = "files/1000_os/kernel.ld";
+const DISK_IMAGE_PATH: &str = "./files/1000_os/disk.tar";
 
 #[derive(Parser, Debug)]
 #[command(author, version, about = "RV32I C-Code Compiler & Pipelined Simulator")]
@@ -18,23 +23,22 @@ struct Args {
     bin_source: String,
 
     #[arg(short, long, default_value_t = false)]
-    pipeline: bool,
-
-    #[arg(short, long, default_value_t = false)]
     verbose: bool,
 
     /// 최대 실행 사이클 (0이면 무제한)
     #[arg(short, long, default_value_t = 100_000)]
     max_steps: u64,
 
+    /// 초기 고속 실행(Fast-forward) 사이클 수
     #[arg(short, long, default_value_t = 0)]
     cycles: u64,
 
     #[arg(short, long, default_value_t = false)]
     tui: bool,
 
-    #[arg(short, long, value_parser = parse_hex, default_value_t = 0)]
-    breakpoint: u32,
+    /// 고속 실행을 중단할 목표 PC (16진수, 예: 0x80000000)
+    #[arg(short, long, value_parser = parse_hex)]
+    breakpoint: Option<u32>,
 
     #[arg(short, long, default_value_t = false)]
     os_mode: bool,
@@ -47,77 +51,75 @@ struct Args {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
 
-    if !Path::new(&args.source).exists() {
-        eprintln!("오류: '{}' 파일을 찾을 수 없습니다.", args.source);
-        return Ok(());
-    }
+    // 1. 보드 생성 및 펌웨어/프로그램 로드
+    let mut board = setup_board(&args)?;
 
-    let sbi_program = loader::compile_sbi(&args.sbi_source);
+    // 2. 브레이크포인트 또는 지정 사이클까지 고속 실행
+    fast_forward(&mut board, &args);
 
-    let mut hardware = Hardware::new(RAM_SIZE, "./files/1000_os/disk.tar");
-
-    // 1. 모드에 따른 SoC 초기화 (soc를 mut로 선언!)
+    // 3. 실행 모드 분기
     if args.os_mode {
-        println!("[1/3] OS 및 펌웨어 로드 준비");
-        let os_program = loader::compile_and_extract_os("files/1000_os", "files/1000_os/kernel.ld");
-        loader::setup_hardware_with_sbi(&mut hardware, &sbi_program, &os_program);
-    } else {
-        println!("[1/3] 베어메탈 프로그램 로드 준비");
-        let baremetal_program = loader::compile_and_extract(&args.source, &args.bin_source);
-        loader::setup_hardware_with_sbi(&mut hardware, &sbi_program, &baremetal_program);
-    };
-
-    // 2. 브레이크포인트(Fast-forward) 공통 처리
-    // args.breakpoint 가 0이 아닐 때만 작동하도록 분기 (또는 Option<u32> 처리)
-    if args.breakpoint != 0 {
-        println!(
-            "[2/3] 브레이크포인트(0x{:08X})까지 고속 실행 중...",
-            args.breakpoint
-        );
-        loop {
-            // 주의: 실제 PC 변수 경로(hardware.soc.cpu.core0.pc 등)에 맞게 수정하세요.
-            if hardware.soc.cpu.core0.pc == args.breakpoint || hardware.syscon.is_halted {
-                println!("목표 PC 0x{:08X} 도달 완료!", hardware.soc.cpu.core0.pc);
-                break;
-            }
-            hardware.tick();
-        }
-    } else if args.cycles > 0 {
-        println!("[2/3] {} 사이클 동안 고속 실행 중...", args.cycles);
-
-        for _ in 0..args.cycles {
-            if hardware.syscon.is_halted {
-                println!(
-                    "프로그램이 종료되었습니다. (PC: 0x{:08X})",
-                    hardware.soc.cpu.core0.pc
-                );
-                break;
-            }
-            hardware.tick();
-        }
-    } else {
-        println!("[2/3] 브레이크포인트 미설정 (초기 상태에서 대기)");
-    }
-
-    // 3. Runner 실행 분기
-    if args.os_mode {
-        runner::os_simulation(hardware, args.verbose, args.max_steps as usize);
+        runner::os_simulation(board, args.verbose, args.max_steps);
     } else if args.tui {
-        logger::IS_TUI_MODE.store(true, std::sync::atomic::Ordering::Relaxed);
+        logger::IS_TUI_MODE.store(true, Ordering::Relaxed);
         println!("[3/3] TUI 시뮬레이터 시작\n");
-        rv32i_sim::tui::app::run_tui(hardware)?;
-    } else if args.pipeline {
-        runner::pipeline_simulation(hardware, args.verbose, args.max_steps, args.csv.as_deref());
+        rv32i_sim::tui::app::run_tui(board)?;
     } else {
-        runner::single_cycle_simulation(hardware, args.verbose, args.max_steps as usize);
+        runner::pipeline_simulation(board, args.verbose, args.max_steps, args.csv.as_deref());
     }
 
     Ok(())
 }
 
-// 1. 16진수 문자열을 u32로 파싱하는 커스텀 함수 생성
+fn setup_board(args: &Args) -> Result<Board, Box<dyn std::error::Error>> {
+    if !args.os_mode && !Path::new(&args.source).exists() {
+        return Err(format!("'{}' 파일을 찾을 수 없습니다.", args.source).into());
+    }
+
+    let sbi_program = loader::compile_sbi(&args.sbi_source);
+    let mut board = Board::new(RAM_SIZE, DISK_IMAGE_PATH);
+
+    let payload = if args.os_mode {
+        println!("[1/3] OS 및 펌웨어 로드 준비");
+        loader::compile_and_extract_os(OS_DIR, OS_LINKER_SCRIPT)
+    } else {
+        println!("[1/3] 베어메탈 프로그램 로드 준비");
+        loader::compile_and_extract(&args.source, &args.bin_source)
+    };
+
+    loader::setup_hardware_with_sbi(&mut board, &sbi_program, &payload);
+    Ok(board)
+}
+
+fn fast_forward(board: &mut Board, args: &Args) {
+    if let Some(target_pc) = args.breakpoint {
+        println!("[2/3] 브레이크포인트(0x{target_pc:08X})까지 고속 실행 중...");
+        while board.pc() != target_pc && !board.syscon.is_halted {
+            board.tick();
+        }
+        if board.syscon.is_halted {
+            println!("목표 PC 도달 전 프로그램 종료 (PC: 0x{:08X})", board.pc());
+        } else {
+            println!("목표 PC 0x{:08X} 도달 완료!", board.pc());
+        }
+    } else if args.cycles > 0 {
+        println!("[2/3] {} 사이클 동안 고속 실행 중...", args.cycles);
+        for _ in 0..args.cycles {
+            if board.syscon.is_halted {
+                println!("프로그램이 종료되었습니다. (PC: 0x{:08X})", board.pc());
+                break;
+            }
+            board.tick();
+        }
+    } else {
+        println!("[2/3] 브레이크포인트 미설정 (초기 상태에서 대기)");
+    }
+}
+
 fn parse_hex(src: &str) -> Result<u32, std::num::ParseIntError> {
-    // "0x"나 "0X"로 시작하면 잘라내고, 16진수로 변환
-    let src = src.trim_start_matches("0x").trim_start_matches("0X");
+    let src = src
+        .strip_prefix("0x")
+        .or_else(|| src.strip_prefix("0X"))
+        .unwrap_or(src);
     u32::from_str_radix(src, 16)
 }

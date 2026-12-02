@@ -22,8 +22,8 @@ impl Cpu {
             .update_interrupt_pins(sw_irq, timer_irq, ext_irq);
     }
 
-    pub fn tick(&mut self, mem_bus: &mut SystemBus, inject_nop: bool) {
-        self.core0.pipeline_step(mem_bus, inject_nop);
+    pub fn tick(&mut self, mem_bus: &mut SystemBus) {
+        self.core0.tick(mem_bus);
     }
 }
 

@@ -1,4 +1,4 @@
-use crate::hardware::Hardware;
+use crate::hardware::Board;
 use std::{fs, path::Path, process::Command};
 
 /// 외부 쉘 스크립트를 실행하여 베어메탈(또는 벤치마크) 프로그램을 컴파일하고 바이너리를 추출합니다.
@@ -142,7 +142,7 @@ pub fn load_binary(bin_path: &str) -> Vec<u32> {
 }
 
 /// Bare-metal 단일 프로그램용 하드웨어 메모리 적재
-pub fn setup_hardware_for_baremetal(hardware: &mut Hardware, program: &[u32]) {
+pub fn setup_hardware_for_baremetal(hardware: &mut Board, program: &[u32]) {
     println!("[2/3] DRAM에 베어메탈 단일 프로그램 적재 중...");
 
     let base_addr = 0x8000_0000;
@@ -160,7 +160,7 @@ pub fn setup_hardware_for_baremetal(hardware: &mut Hardware, program: &[u32]) {
 }
 
 /// SBI를 포함한 하드웨어 메모리 적재 (SBI + OS/베어메탈 동시 적재)
-pub fn setup_hardware_with_sbi(hardware: &mut Hardware, sbi_program: &[u32], os_program: &[u32]) {
+pub fn setup_hardware_with_sbi(hardware: &mut Board, sbi_program: &[u32], os_program: &[u32]) {
     println!("[2/3] CPU 및 DRAM 초기화...");
 
     let sbi_base_addr = 0x8000_0000;

@@ -5,7 +5,7 @@ use super::{CTRL_START, SystolicArray};
 impl MmioDevice for SystolicArray {
     fn read(&mut self, offset: u32) -> Result<u32, String> {
         match offset {
-            0x00 => Ok(self.status),
+            0x00 => Ok(self.status()),
             0x20 => Ok(self.global_time),
             _ => Err(format!(
                 "Invalid Systolic MMIO read offset: 0x{:02X}",

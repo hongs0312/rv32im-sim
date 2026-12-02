@@ -1,7 +1,7 @@
 use crate::hardware::soc::cpu::core::alu::types::AluOperation;
 use crate::hardware::units::types::{DivOp, IntOp, MulOp, ShiftOp};
 
-use super::ControlSignals;
+use super::{ControlSignals, SystemOp};
 
 pub struct ControlUnit;
 
@@ -125,23 +125,25 @@ impl ControlUnit {
             0x73 => {
                 // SYSTEM (alu_op는 None 유지)
                 if funct3 != 0b000 {
-                    control.is_csr = true;
-                    control.csr_op = funct3; // bit 2(즉시값 여부) 보존
+                    control.system_op = SystemOp::Csr(funct3); // bit 2(즉시값 여부) 보존
                     control.reg_write = true;
                     control.wb_src = false;
                 } else {
-                    match funct7 {
-                        0x00 => control.is_ecall = true,
-                        0x08 => control.is_sret = true,
-                        0x09 => control.is_fence = true,
-                        0x18 => control.is_mret = true,
-                        _ => {}
-                    }
+                    control.system_op = match funct7 {
+                        0x00 => SystemOp::Ecall,
+                        0x08 => SystemOp::Sret,
+                        0x09 => SystemOp::Fence, // SFENCE.VMA
+                        0x18 => SystemOp::Mret,
+                        _ => SystemOp::None,
+                    };
                 }
             }
             0x0F => {
-                // FENCE (alu_op는 None 유지)
-                control.is_fence = true;
+                // FENCE / FENCE.I (alu_op는 None 유지)
+                control.system_op = match funct3 {
+                    0b001 => SystemOp::FenceI,
+                    _ => SystemOp::Fence,
+                };
             }
             _ => {}
         }

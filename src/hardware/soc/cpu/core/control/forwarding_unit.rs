@@ -14,7 +14,6 @@ pub enum ForwardB {
     ForwardFromWb = 2,  // WB 단계에서 rs2에 대한 forwarding 필요 (2 cycle 전)
 }
 
-// forwarding unit 구현
 pub struct ForwardingUnit;
 
 impl ForwardingUnit {
@@ -23,32 +22,28 @@ impl ForwardingUnit {
         mem_reg: &MemWbRegister,
         wb_reg: &MemWbRegister,
     ) -> (ForwardA, ForwardB) {
-        let mut forward_a = ForwardA::NoForward;
-        let mut forward_b = ForwardB::NoForward;
-
-        // MEM Stage Forwarding
-        if mem_reg.control.reg_write && (mem_reg.rd != 0) && (mem_reg.rd == id_ex_reg.rs1) {
-            forward_a = ForwardA::ForwardFromMem;
-        }
-        if mem_reg.control.reg_write && (mem_reg.rd != 0) && (mem_reg.rd == id_ex_reg.rs2) {
-            forward_b = ForwardB::ForwardFromMem;
+        if !id_ex_reg.valid {
+            return (ForwardA::NoForward, ForwardB::NoForward);
         }
 
-        // WB forwarding has lower priority than MEM forwarding.
-        if forward_a == ForwardA::NoForward
-            && wb_reg.control.reg_write
-            && (wb_reg.rd != 0)
-            && (wb_reg.rd == id_ex_reg.rs1)
-        {
-            forward_a = ForwardA::ForwardFromWb;
-        }
-        if forward_b == ForwardB::NoForward
-            && wb_reg.control.reg_write
-            && (wb_reg.rd != 0)
-            && (wb_reg.rd == id_ex_reg.rs2)
-        {
-            forward_b = ForwardB::ForwardFromWb;
-        }
+        let can_forward_mem = mem_reg.valid && mem_reg.control.reg_write && mem_reg.rd != 0;
+        let can_forward_wb = wb_reg.valid && wb_reg.control.reg_write && wb_reg.rd != 0;
+
+        let forward_a = if can_forward_mem && mem_reg.rd == id_ex_reg.rs1 {
+            ForwardA::ForwardFromMem
+        } else if can_forward_wb && wb_reg.rd == id_ex_reg.rs1 {
+            ForwardA::ForwardFromWb
+        } else {
+            ForwardA::NoForward
+        };
+
+        let forward_b = if can_forward_mem && mem_reg.rd == id_ex_reg.rs2 {
+            ForwardB::ForwardFromMem
+        } else if can_forward_wb && wb_reg.rd == id_ex_reg.rs2 {
+            ForwardB::ForwardFromWb
+        } else {
+            ForwardB::NoForward
+        };
 
         (forward_a, forward_b)
     }

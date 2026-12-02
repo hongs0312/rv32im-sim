@@ -5,6 +5,10 @@ use crate::hardware::soc::cpu::core::register::RegisterFile;
 use super::{IdExRegister, IfIdRegister};
 
 pub fn execute(regs: &RegisterFile, if_id_reg: IfIdRegister) -> IdExRegister {
+    if !if_id_reg.valid {
+        return IdExRegister::default();
+    }
+
     let (pc, instruction) = (if_id_reg.pc, if_id_reg.instruction);
     let (funct7, rs2, rs1, funct3, rd, opcode) = Decoder::decode(instruction);
 
@@ -22,5 +26,6 @@ pub fn execute(regs: &RegisterFile, if_id_reg: IfIdRegister) -> IdExRegister {
         rs1_data,
         rs2_data,
         imm,
+        valid: true,
     }
 }

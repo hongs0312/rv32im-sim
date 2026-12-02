@@ -1,6 +1,7 @@
 use super::{ExMemRegister, MemWbRegister};
 
 use crate::hardware::soc::cpu::core::cache::L1Cache;
+use crate::hardware::soc::cpu::core::control::SystemOp;
 use crate::hardware::soc::cpu::core::csr::CsrFile;
 use crate::hardware::soc::cpu::core::mmu::{AccessType, Mmu};
 use crate::hardware::soc::cpu::core::{PrivilegeMode, Trap};
@@ -14,33 +15,36 @@ pub fn execute(
     bus: &mut SystemBus,
     ex_mem_reg: ExMemRegister,
 ) -> Result<OpStatus<MemWbRegister>, Trap> {
+    if !ex_mem_reg.valid {
+        return Ok(OpStatus::Complete(MemWbRegister::default()));
+    }
+
     let control = ex_mem_reg.control;
     let vaddr = ex_mem_reg.alu_result;
+    let complete = |mem_data| {
+        Ok(OpStatus::Complete(MemWbRegister {
+            control,
+            alu_result: vaddr,
+            mem_data,
+            rd: ex_mem_reg.rd,
+            valid: true,
+        }))
+    };
 
-    // 1. 특수 제어: D-Cache 플러시 요청 처리
-    if control.is_fence {
-        match d_cache.handle_flush(bus, BusOwner::DCache) {
-            OpStatus::Busy => return Ok(OpStatus::Busy),
+    // 1. 특수 제어: D-Cache 플러시 요청 처리 (FENCE / FENCE.I / SFENCE.VMA)
+    if matches!(control.system_op, SystemOp::Fence | SystemOp::FenceI) {
+        return match d_cache.handle_flush(bus, BusOwner::DCache) {
+            OpStatus::Busy => Ok(OpStatus::Busy),
             OpStatus::Complete(_) => {
                 d_cache.invalidate_all();
-                return Ok(OpStatus::Complete(MemWbRegister {
-                    control,
-                    alu_result: vaddr,
-                    mem_data: 0,
-                    rd: ex_mem_reg.rd,
-                }));
+                complete(0)
             }
-        }
+        };
     }
 
     // 2. 메모리 접근이 없는 명령어 (ADD, SUB, CSR 등)
     if !control.mem_read && !control.mem_write {
-        return Ok(OpStatus::Complete(MemWbRegister {
-            control,
-            alu_result: vaddr,
-            mem_data: 0,
-            rd: ex_mem_reg.rd,
-        }));
+        return complete(0);
     }
 
     // 3. 가상 주소 -> 물리 주소 변환 (MMU)
@@ -66,13 +70,7 @@ pub fn execute(
         } else {
             bus.read_mmio(paddr)
         };
-
-        return Ok(OpStatus::Complete(MemWbRegister {
-            control,
-            alu_result: vaddr,
-            mem_data,
-            rd: ex_mem_reg.rd,
-        }));
+        return complete(mem_data);
     }
 
     // 5. 일반 메모리 접근 (D-Cache 및 DRAM)
@@ -96,13 +94,7 @@ pub fn execute(
             } else {
                 0
             };
-
-            Ok(OpStatus::Complete(MemWbRegister {
-                control,
-                alu_result: vaddr,
-                mem_data,
-                rd: ex_mem_reg.rd,
-            }))
+            complete(mem_data)
         }
     }
 }

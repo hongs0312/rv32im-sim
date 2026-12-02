@@ -1,14 +1,42 @@
+#[derive(Debug, Clone, Copy)]
+pub struct BranchInputs {
+    pub pc: u32,
+    pub imm: u32,
+    pub alu_out: u32,
+    pub zero: bool,
+    pub funct3: u8,
+    pub is_branch: bool,
+    pub is_jump: bool,
+    pub is_jalr: bool,
+}
+
 pub struct BranchController;
 
 impl BranchController {
     pub fn get_branch_condition(alu_out: u32, zero: bool, funct3: u8) -> bool {
-        let f0 = (funct3 & 0b001) != 0; // funct3의 비트 0 invert 여부 확인
-        let f2 = (funct3 & 0b100) != 0; // funct3의 비트 2 
+        let f0 = (funct3 & 0b001) != 0; // funct3의 비트 0: 조건 반전 여부
+        let f2 = (funct3 & 0b100) != 0; // funct3의 비트 2: slt/sltu(1) vs zero(0) 선택
 
-        let l = (alu_out & 1) == 1; // ALU 결과의 최하위 비트 확인 slt/sltu 연산 결과
+        let l = (alu_out & 1) == 1;
+        let signal = if f2 { l } else { zero };
 
-        let signal = if f2 { l } else { zero }; // f2가 1이면 slt/sltu 연산 결과를 사용, 아니면 zero 플래그 사용
+        signal ^ f0
+    }
 
-        signal ^ f0 // f0이 1이면 결과를 반전
+    pub fn resolve_target(inputs: &BranchInputs) -> Option<u32> {
+        let taken = inputs.is_jump
+            || (inputs.is_branch
+                && Self::get_branch_condition(inputs.alu_out, inputs.zero, inputs.funct3));
+
+        if !taken {
+            return None;
+        }
+
+        let target = if inputs.is_jalr {
+            inputs.alu_out & !1
+        } else {
+            inputs.pc.wrapping_add(inputs.imm)
+        };
+        Some(target)
     }
 }

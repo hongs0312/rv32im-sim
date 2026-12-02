@@ -8,9 +8,9 @@ use std::{io, time::Duration};
 
 use super::render;
 
-use crate::{hardware::Hardware, sim_log, tui::snapshot::Snapshot};
+use crate::{hardware::Board, sim_log, tui::snapshot::Snapshot};
 
-pub fn run_tui(mut hardware: Hardware) -> io::Result<()> {
+pub fn run_tui(mut hardware: Board) -> io::Result<()> {
     let original_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic_info| {
         let _ = disable_raw_mode();
