@@ -35,7 +35,7 @@ impl VirtioBlk {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
-            .truncate(true)
+            .create(true)
             .open(image_path)
             .expect("Failed to open disk image");
 
